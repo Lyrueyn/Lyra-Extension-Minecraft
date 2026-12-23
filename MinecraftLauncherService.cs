@@ -19,6 +19,18 @@ namespace LyraMinecraft;
 
 public sealed record MinecraftVersionInfo(string Name, string Type, DateTimeOffset ReleaseTime, bool Installed);
 public enum MinecraftLoaderKind { Vanilla, Fabric, Quilt, Forge, NeoForge }
+public sealed class MinecraftLaunchOptions
+{
+    public int Width { get; set; } = 1280;
+    public int Height { get; set; } = 720;
+    public bool FullScreen { get; set; }
+    public string? ServerIp { get; set; }
+    public int ServerPort { get; set; } = 25565;
+    public string? JavaPath { get; set; }
+    public List<string> ExtraJvmArgs { get; set; } = new();
+}
+
+public sealed record MinecraftInstanceInfo(string Name, string Directory, string Version, string Loader, string LoaderVersion, string CreatedAt);
 
 /// <summary>
 /// 启动核心：不依赖任何 WinUI 类型，后续 UI 可以完全替换而不动这一层。
@@ -112,7 +124,7 @@ public sealed class MinecraftLauncherService
 
     public async Task<string> InstallAndLaunchAsync(string gameDirectory, string versionName, string username,
         int memoryMb, CancellationToken ct, MinecraftLoaderKind loader = MinecraftLoaderKind.Vanilla, bool launch = true,
-        string? instanceName = null, string? loaderVersion = null)
+        string? instanceName = null, string? loaderVersion = null, MinecraftLaunchOptions? launchOptions = null)
     {
         if (string.IsNullOrWhiteSpace(versionName)) throw new InvalidOperationException("请先选择游戏版本");
         if (string.IsNullOrWhiteSpace(username)) throw new InvalidOperationException("请填写玩家名");
@@ -169,7 +181,10 @@ public sealed class MinecraftLauncherService
             return targetVersion;
         }
 
-        string? javaPath = launcher.GetJavaPath(version) ?? launcher.GetDefaultJavaPath();
+        var lo = launchOptions ?? new MinecraftLaunchOptions();
+        string? javaPath = !string.IsNullOrWhiteSpace(lo.JavaPath)
+            ? lo.JavaPath
+            : launcher.GetJavaPath(version) ?? launcher.GetDefaultJavaPath();
         if (string.IsNullOrWhiteSpace(javaPath))
             throw new InvalidOperationException("没有找到可用的 Java 运行时；Mojang Java 下载可能在下载阶段失败了。");
 
@@ -180,12 +195,23 @@ public sealed class MinecraftLauncherService
             JavaPath = javaPath,
             MaximumRamMb = memoryMb,
             MinimumRamMb = Math.Min(512, memoryMb / 2),
-            ScreenWidth = 1280,
-            ScreenHeight = 720,
+            ScreenWidth = Math.Max(320, lo.Width),
+            ScreenHeight = Math.Max(240, lo.Height),
+            FullScreen = lo.FullScreen,
             GameLauncherName = "Lyra Viewer",
             GameLauncherVersion = "0.1.0",
             Path = instancePath,
         };
+        if (!string.IsNullOrWhiteSpace(lo.ServerIp))
+        {
+            option.ServerIp = lo.ServerIp.Trim();
+            option.ServerPort = Math.Clamp(lo.ServerPort, 1, 65535);
+        }
+        if (lo.ExtraJvmArgs.Count > 0)
+            option.ExtraJvmArguments = lo.ExtraJvmArgs
+                .Where(a => !string.IsNullOrWhiteSpace(a))
+                .Select(a => new MArgument(a.Trim()))
+                .ToList();
         Process process = await launcher.BuildProcessAsync(targetVersion, option, token);
         AttachGameProcess(process);
         string accountLabel = _microsoftSession != null ? "微软账号：" + _microsoftSession.Username : "离线账号：" + username.Trim();
@@ -332,6 +358,77 @@ public sealed class MinecraftLauncherService
             .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
+
+    public static IReadOnlyList<MinecraftInstanceInfo> GetInstances(string gameDirectory)
+    {
+        string root = Path.Combine(Path.GetFullPath(gameDirectory), "instances");
+        if (!Directory.Exists(root)) return Array.Empty<MinecraftInstanceInfo>();
+        var result = new List<MinecraftInstanceInfo>();
+        foreach (string dir in Directory.GetDirectories(root))
+        {
+            try
+            {
+                string metaPath = Path.Combine(dir, "instance.json");
+                if (!File.Exists(metaPath)) continue;
+                using var doc = JsonDocument.Parse(File.ReadAllText(metaPath));
+                var r = doc.RootElement;
+                result.Add(new MinecraftInstanceInfo(
+                    GetJsonString(r, "name", Path.GetFileName(dir)),
+                    dir,
+                    GetJsonString(r, "version", ""),
+                    GetJsonString(r, "loader", "Vanilla"),
+                    GetJsonString(r, "loaderVersion", ""),
+                    GetJsonString(r, "createdAt", "")));
+            }
+            catch { }
+        }
+        return result.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    public async Task<string> LaunchInstanceAsync(string gameDirectory, string instanceName, string username,
+        int memoryMb, CancellationToken ct, MinecraftLaunchOptions? launchOptions = null)
+    {
+        string safe = SanitizeInstanceName(instanceName);
+        var info = GetInstances(gameDirectory).FirstOrDefault(i =>
+            string.Equals(i.Name, safe, StringComparison.OrdinalIgnoreCase));
+        if (info == null || string.IsNullOrWhiteSpace(info.Version))
+            throw new InvalidOperationException("实例不存在或缺少版本信息：" + instanceName);
+        // 版本文件与加载器已经在共享目录里安装好，这里按已安装版本启动，并保留实例隔离目录。
+        return await InstallAndLaunchAsync(gameDirectory, info.Version, username, memoryMb, ct,
+            MinecraftLoaderKind.Vanilla, launch: true, instanceName: safe, launchOptions: launchOptions);
+    }
+
+    public static bool DeleteInstance(string gameDirectory, string instanceName)
+    {
+        string root = Path.Combine(Path.GetFullPath(gameDirectory), "instances");
+        string dir = GetInstanceDirectory(gameDirectory, instanceName);
+        if (!dir.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar,
+                StringComparison.OrdinalIgnoreCase))
+            return false;
+        try
+        {
+            if (!Directory.Exists(dir)) return true;
+            foreach (string sub in new[] { "assets", "libraries", "versions", "runtime" })
+            {
+                string link = Path.Combine(dir, sub);
+                try
+                {
+                    var di = new DirectoryInfo(link);
+                    if (di.Exists && (di.Attributes & FileAttributes.ReparsePoint) != 0)
+                        Directory.Delete(link); // 只删除目录联接本身，不碰共享目标
+                }
+                catch { }
+            }
+            Directory.Delete(dir, recursive: true);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static string GetJsonString(JsonElement element, string name, string fallback = "") =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() ?? fallback
+            : fallback;
 
     private MinecraftPath PrepareInstance(MinecraftPath shared, string instanceName, string versionName,
         MinecraftLoaderKind loader, string? loaderVersion)

@@ -2,7 +2,7 @@
   "id": "minecraft",
   "name": "Minecraft 启动器",
   "navLabel": "MC",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Minecraft Java 版风格的原生启动器扩展；使用 CmlLib.Core 安装、管理和启动游戏。",
   "entryAssembly": "LyraMinecraft.dll",
   "entryType": "LyraMinecraft.MinecraftNativeExtension",

@@ -63,6 +63,9 @@ dist/lyra-ext-minecraft.zip
 - 本地内容管理核心（mods / resourcepacks / shaderpacks）
 - 实例隔离：`instances/<name>` 使用独立 mods / saves / config，通过目录联接共享 assets、libraries、versions、runtime
 - Modrinth `.mrpack` 整合包导入核心
+- `.mrpack` 整合包 URL 导入（`ImportFromUrlAsync`）
+- 启动参数：窗口尺寸、全屏、服务器快速加入、额外 JVM 参数、手动 Java 路径
+- 实例管理：`GetInstances` / `LaunchInstanceAsync` / `DeleteInstance`
 
 ## 当前先做到什么
 
@@ -83,6 +86,7 @@ dist/lyra-ext-minecraft.zip
 - Modrinth 搜索 `sodium`、下载 `sodium-fabric-0.5.8+mc1.20.4.jar`、SHA-512 校验、禁用/启用切换
 - Modrinth 搜索 `iris`，自动递归安装 Sodium 依赖
 - 合成 `.mrpack` 导入：`mods/example.jar` 下载并校验，`overrides` + `client-overrides` 解压，实例目录与 metadata 生成
+- `.mrpack` URL 导入：通过本地 HTTP 服务下载测试整合包并解压，实例列表读取到元数据
 - 尚未用真实微软账号完成授权；Quilt 安装尚未在正常网络下确认
 
 ## 构建
@@ -99,8 +103,10 @@ dist/lyra-ext-minecraft.zip
   - `loader` 支持 Vanilla / Fabric / Quilt / Forge / NeoForge
   - `launch=false` 只安装
   - `instanceName` 非空时创建/使用 `instances/<name>` 独立实例
+  - 末尾还可传 `MinecraftLaunchOptions`：窗口尺寸、全屏、服务器、额外 JVM 参数、Java 路径
 - `StopGame()` / `CancelInstall()`
 - `ListInstances(gameDirectory)` / `GetInstanceDirectory(gameDirectory, name)`
+- `GetInstances(gameDirectory)` / `LaunchInstanceAsync(...)` / `DeleteInstance(...)`
 
 ### `MinecraftContentService`
 
@@ -122,6 +128,7 @@ dist/lyra-ext-minecraft.zip
   - 下载并校验 files
   - 解压 `overrides` 和 `client-overrides`
   - 返回实例目录、目标版本、加载器版本、已下载文件数和解压数
+- `ImportFromUrlAsync(launcher, gameDirectory, url, instanceName, progress, ct)`：下载远程 `.mrpack` 后按同样流程导入
 
 
 ## 许可证

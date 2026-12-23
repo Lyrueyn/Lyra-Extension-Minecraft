@@ -120,6 +120,26 @@ public sealed class MinecraftModpackService
             targetVersion, downloaded, overrides);
     }
 
+    public async Task<ModpackImportResult> ImportFromUrlAsync(MinecraftLauncherService launcher,
+        string gameDirectory, string url, string? instanceName = null, IProgress<ModpackProgress>? progress = null,
+        CancellationToken ct = default)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            throw new InvalidOperationException("整合包地址必须是 http:// 或 https://");
+        string temp = Path.Combine(Path.GetTempPath(), "lyra_modpack_" + Guid.NewGuid().ToString("N") + ".mrpack");
+        try
+        {
+            progress?.Report(new ModpackProgress("下载整合包", 0, uri.Host));
+            await DownloadAsync(url, temp, "", "", ct);
+            return await ImportAsync(launcher, gameDirectory, temp, instanceName, progress, ct);
+        }
+        finally
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+        }
+    }
+
     private static int ExtractOverrides(ZipArchive archive, string instanceDir, string prefix)
     {
         int count = 0;
