@@ -122,3 +122,10 @@ dist/lyra-ext-minecraft.zip
   - 下载并校验 files
   - 解压 `overrides` 和 `client-overrides`
   - 返回实例目录、目标版本、加载器版本、已下载文件数和解压数
+
+
+## 许可证
+
+本仓库代码采用 **GNU General Public License v3.0 only（GPL-3.0-only）**，完整文本见根目录 `LICENSE`。
+
+第三方组件说明见 `THIRD_PARTY_NOTICES.md`。CmlLib.Core 系列为 MIT 许可；Microsoft Windows App SDK 遵循其自身许可条款。
