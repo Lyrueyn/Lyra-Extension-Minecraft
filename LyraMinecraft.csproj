@@ -26,7 +26,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\Lyra.NativeExtensions\Lyra.NativeExtensions.csproj" Private="false" />
+    <!-- 契约来自本仓 nuget/ 的本地 NuGet 源，不再引用主仓库工程。
+         契约升级时，把主仓库新打包的 Lyra.NativeExtensions.*.nupkg 放进 nuget/ 并更新版本号。 -->
+    <PackageReference Include="Lyra.NativeExtensions" Version="1.0.0" ExcludeAssets="runtime" />
   </ItemGroup>
 
   <ItemGroup>

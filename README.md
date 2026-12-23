@@ -1,6 +1,42 @@
 # Minecraft 原生扩展（LyraMinecraft）
 
-璃鸢镜的第一个原生扩展（B 方案）：主程序动态加载 DLL，扩展自己创建 WinUI 3 界面，并在新窗口中显示；不使用 HTML / WebView。
+璃鸢镜的 Minecraft Java 版原生扩展，独立仓库、独立构建、独立发布。
+
+- 显示方式：主程序加载 DLL，扩展自己创建 WinUI 3 界面，在新窗口中显示
+- 不使用 HTML / WebView 做启动器界面
+- 主程序只保留 `Lyra.NativeExtensions` 契约与原生扩展加载器
+- 本仓库通过本地 NuGet 包 `nuget/Lyra.NativeExtensions.1.0.0.nupkg` 引用契约
+
+## 安装到璃鸢镜
+
+构建后的 `dist/lyra-ext-minecraft.zip` 解压到主程序的：
+
+```text
+extensions-native/minecraft/
+```
+
+目录根部必须有 `extension.json` 和 `LyraMinecraft.dll`。主程序启动时会扫描这个目录并在左侧生成「MC」快捷按钮。
+
+## 构建
+
+```powershell
+dotnet build -c Release
+```
+
+或生成发布 zip：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build.ps1
+```
+
+输出：
+
+```text
+dist/minecraft/
+dist/lyra-ext-minecraft.zip
+```
+
+契约更新流程：主仓库重新打 `Lyra.NativeExtensions` 包，放到本仓库 `nuget/`，更新 `LyraMinecraft.csproj` 的 PackageReference 版本和 `nuget.config`。
 
 ## 目录与职责
 
@@ -51,19 +87,7 @@
 
 ## 构建
 
-`WinUIGui` 已经通过 `ProjectReference` 构建本插件，并在 `Build` / `Publish` 后复制到：
-
-```text
-extensions-native/minecraft/
-```
-
-单独构建：
-
-```powershell
-dotnet build -c Release app\LyraMinecraft\LyraMinecraft.csproj
-```
-
-主程序启动时扫描 `extensions-native/*/extension.json`，在左侧生成快捷按钮；点击打开独立原生窗口。
+主程序只通过 `extensions-native/*/extension.json` 扫描本仓库的构建产物，不引用本仓库源码。
 
 ## 给正式 UI 的核心 API
 
