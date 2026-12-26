@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using System.Collections.Concurrent;
 using static LyraMinecraft.LauncherStorage;
 using Windows.UI;
@@ -14,7 +15,7 @@ namespace LyraMinecraft;
 /// <summary>独立的原生视图；服务和设置随当前扩展窗口生存。</summary>
 internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
 {
-    private const string Ink = "F1F6FF", Muted = "A4B8D5", Sky = "80DCFF", Mint = "74E9BD";
+    private const string Ink = "173752", Muted = "506B82", Sky = "096598", Mint = "12825F", Danger = "AC364B";
     private readonly MinecraftLauncherService _service = new();
     private readonly DispatcherQueue _ui;
     private readonly string _settingsPath, _art;
@@ -25,11 +26,12 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
     private bool Busy => _operation != null || _running;
     private readonly ConcurrentQueue<string> _lines = new();
     private readonly DispatcherQueueTimer _flush;
-    private readonly TextBox _console = new() { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 340, FontFamily = new FontFamily("Consolas"), FontSize = 13, Background = Brush("091221"), Padding = new Thickness(16), PlaceholderText = "安装和游戏运行时的输出会显示在这里。" };
+    private readonly TextBox _console = new() { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 340, FontFamily = new FontFamily("Consolas"), FontSize = 13, Foreground = Brush(Ink), Background = Brush("91F6FCFF"), Padding = new Thickness(16), PlaceholderText = "安装和游戏运行时的输出会显示在这里。" };
     private readonly TextBlock _status = Txt("准备就绪", 13, Ink), _detail = Txt("", 12, Muted), _heading = Txt("", 24, Ink, true), _badge = Txt("", 13, Sky), _user = Txt("", 14, Ink, true), _identity = Txt("", 12, Muted), _indicator = Txt("●", 11, Mint);
     private readonly ProgressBar _bar = new() { Minimum = 0, Maximum = 100, Foreground = Brush(Sky), Visibility = Visibility.Collapsed };
-    private readonly ScrollViewer _scroll = new() { HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-    private readonly Grid _pages = new() { MaxWidth = 1440 };
+    private readonly ScrollViewer _scroll = new() { HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalContentAlignment = HorizontalAlignment.Left, VerticalContentAlignment = VerticalAlignment.Top, ZoomMode = ZoomMode.Disabled };
+    private readonly Grid _pages = new() { HorizontalAlignment = HorizontalAlignment.Left };
+    private Grid _header = null!;
     private readonly List<Button> _nav = new();
     private readonly List<FrameworkElement> _wideOnly = new();
     private readonly ColumnDefinition _rail = new();
@@ -42,10 +44,10 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
     public MinecraftLauncherView(NativeExtensionContext context)
     {
         _ui = DispatcherQueue;
-        _art = Path.Combine(context.ExtensionDirectory, "Assets", "Valley.png");
+        _art = Path.Combine(context.ExtensionDirectory, "Assets", "Morning.png");
         _settingsPath = Path.Combine(context.DataDirectory, "settings.json");
         _prefs = ReadPreferences(context.DataDirectory, Append);
-        RequestedTheme = ElementTheme.Dark;
+        RequestedTheme = ElementTheme.Light;
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
         VerticalContentAlignment = VerticalAlignment.Stretch;
         _sync = true;
@@ -94,7 +96,7 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
         StartPoint = new(0, 0), EndPoint = vertical ? new(0, 1) : new(1, 0),
         GradientStops = { new GradientStop { Color = ColorOf(a) }, new GradientStop { Offset = 1, Color = ColorOf(b) } }
     };
-    private static TextBlock Txt(string text, double size = 14, string hex = "F3F8FF", bool bold = false) => new()
+    private static TextBlock Txt(string text, double size = 14, string hex = Ink, bool bold = false) => new()
     {
         Text = text, Foreground = Brush(hex), FontSize = size, FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
         TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center
@@ -133,47 +135,58 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
         foreach (var child in parts) { Grid.SetColumn(child, g.ColumnDefinitions.Count); g.ColumnDefinitions.Add(new ColumnDefinition()); g.Children.Add(child); }
         return g;
     }
-    private static Border Panel(UIElement child, double padding = 20) => new()
+    private static T Lift<T>(T element, float height) where T : UIElement
     {
-        Background = Fade("182B43", "121F35"), BorderBrush = Brush("30445F"), BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(17), Padding = new Thickness(padding), Child = child
-    };
+        element.Shadow = new ThemeShadow();
+        element.Translation = new System.Numerics.Vector3(0, 0, height);
+        return element;
+    }
+    private static Border Panel(UIElement child, double padding = 20) => Lift(new Border
+    {
+        Background = Fade("DEFFFFFF", "9FF6FCFF", true), BorderBrush = Fade("FFFFFFFF", "93FFFFFF", true), BorderThickness = new Thickness(1.3),
+        CornerRadius = new CornerRadius(21), Padding = new Thickness(padding), Child = child
+    }, 7);
     private static Button Btn(string text, Action click, bool primary = false, string? icon = null)
     {
-        var normal = primary ? (Microsoft.UI.Xaml.Media.Brush)Fade("75E5F3", "75BBFF") : Brush("203550");
+        var normal = primary ? (Microsoft.UI.Xaml.Media.Brush)Fade("0878B3", "3165CF") : Fade("ECFFFFFF", "AFE8F6FF", true);
         var button = new Button
         {
             Content = icon == null ? text : Row(8, Icon(icon, 15), new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center }),
-            Foreground = Brush(primary ? "072039" : Ink), Background = normal, BorderBrush = Brush(primary ? "A2EEFF" : "37506C"),
-            CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 8, 14, 8), MinHeight = 37,
+            Foreground = Brush(primary ? "FFFFFF" : Ink), Background = normal, BorderBrush = Brush(primary ? "660F6EB4" : "4076A8C6"),
+            CornerRadius = new CornerRadius(13), Padding = new Thickness(14, 8, 14, 8), MinHeight = 37,
             FontWeight = primary ? FontWeights.SemiBold : FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center
         };
-        button.Resources["ButtonBackgroundPointerOver"] = Brush(primary ? "A4EBFF" : "304D70");
+        button.Resources["ButtonBackgroundPointerOver"] = Brush(primary ? "0B6BB7" : "F5FFFFFF");
         button.Resources["ButtonForegroundPointerOver"] = button.Foreground;
-        button.Resources["ButtonBackgroundPressed"] = Brush(primary ? "6AB9E5" : "183453");
+        button.Resources["ButtonBackgroundPressed"] = Brush(primary ? "145493" : "CDEBFF");
+        button.Resources["ButtonBorderBrushPointerOver"] = Brush(primary ? "1073CC" : "6CBDE6");
         button.Resources["ButtonForegroundPressed"] = button.Foreground;
         AutomationProperties.SetName(button, text);
         button.Click += (_, _) => click();
-        return button;
+        return primary ? Lift(button, 9) : button;
     }
     private static StackPanel Field(string title, Control control)
     {
         AutomationProperties.SetName(control, title);
         return Stack(7, Txt(title, 13, Muted), control);
     }
-    private static TextBox Entry(string hint = "") => new() { PlaceholderText = hint, MinHeight = 38, CornerRadius = new(8), HorizontalAlignment = HorizontalAlignment.Stretch };
+    private static TextBox Entry(string hint = "") => new() { PlaceholderText = hint, MinWidth = 0, MinHeight = 42, CornerRadius = new(11), Foreground = Brush(Ink), Background = Brush("BFFFFFFF"), BorderBrush = Brush("5183ACC8"), HorizontalAlignment = HorizontalAlignment.Stretch };
     private static ComboBox Choice(params string[] values)
     {
-        var c = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0, MinHeight = 38, CornerRadius = new(8) };
+        var c = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0, MinHeight = 42, CornerRadius = new(11), Foreground = Brush(Ink), Background = Brush("CFFFFFFF"), BorderBrush = Brush("5583ACC8"), BorderThickness = new Thickness(1) };
         foreach (var value in values) c.Items.Add(value);
         if (values.Length > 0) c.SelectedIndex = 0;
         return c;
     }
     private FrameworkElement BuildShell()
     {
-        var root = new Grid { Background = Fade("0D1D33", "080F1D", true), ColumnDefinitions = { _rail, new ColumnDefinition() } };
+        // The player sets the plugin UserControl to Dark after construction. Scope
+        // the light theme to the inner root so native menus and fields stay light.
+        var root = new Grid { RequestedTheme = ElementTheme.Light, Background = Fade("E5F7FF", "D9E7FF", true), ColumnDefinitions = { _rail, new ColumnDefinition() } };
+        string mist = Path.Combine(Path.GetDirectoryName(_art)!, "Mist.jpg");
+        if (File.Exists(mist)) root.Background = new ImageBrush { ImageSource = new BitmapImage(new Uri(mist)), Stretch = Stretch.Fill };
         var menu = Stack(7); menu.Padding = new Thickness(12, 21, 12, 16);
-        var mark = new Border { Background = Fade("83EDD7", "66B6FF", true), Width = 38, Height = 38, CornerRadius = new(12), Child = new FontIcon { Glyph = "\uE809", FontSize = 22, Foreground = Brush("091C35") } };
+        var mark = Lift(new Border { Background = Fade("63D4FA", "3778D9", true), Width = 38, Height = 38, CornerRadius = new(13), BorderThickness = new(1), BorderBrush = Brush("BBFFFFFF"), Child = new FontIcon { Glyph = "\uE809", FontSize = 22, Foreground = Brush("FFFFFF") } }, 8);
         var name = Stack(0, Txt("璃鸢镜", 17, Ink, true), Txt("LYRA  /  MC", 10, Sky, true));
         _wideOnly.Add(name);
         var brand = Row(11, mark, name); brand.Margin = new Thickness(8, 0, 0, 26); menu.Children.Add(brand);
@@ -182,7 +195,7 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
             var page = (PageId)i; var (title, glyph) = Sections[i];
             if (i is 0 or 2 or 5)
             {
-                var caption = Txt(i == 0 ? "游戏" : i == 2 ? "资源" : "系统", 11, "829AB9", true);
+                var caption = Txt(i == 0 ? "游戏" : i == 2 ? "资源" : "系统", 12, Muted, true);
                 caption.Margin = new(14, i == 0 ? 0 : 17, 0, 3); _wideOnly.Add(caption); menu.Children.Add(caption);
             }
             var nav = Id(Btn(title, () => Navigate(page)), "Nav" + page, title);
@@ -192,22 +205,23 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
             nav.HorizontalContentAlignment = HorizontalAlignment.Left;
             ToolTipService.SetToolTip(nav, title); _nav.Add(nav); menu.Children.Add(nav);
         }
-        var rail = new Border { Background = Fade("112239", "0D182C", true), BorderThickness = new Thickness(0, 0, 1, 0), BorderBrush = Brush("273C57"), Child = new ScrollViewer { Content = menu, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } };
+        var rail = new Border { Background = Fade("C7FFFFFF", "79FAFFFF", true), BorderThickness = new Thickness(0, 0, 1, 0), BorderBrush = Brush("ECFFFFFF"), Child = new ScrollViewer { Content = menu, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } };
         root.Children.Add(rail);
         var body = new Grid { RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition(), new RowDefinition { Height = GridLength.Auto } } };
         Grid.SetColumn(body, 1); root.Children.Add(body);
         var account = Id(Btn("账号与启动设置", () => Navigate(PageId.Settings)), "Account");
         _user.MaxWidth = 135; account.Content = Row(10, Icon("\uE77B", 18), Stack(0, One(_user), _identity));
-        account.Padding = new(12, 6, 12, 6); account.Background = Brush("12263F");
+        account.Padding = new(12, 6, 12, 6); account.Background = Brush("BFFFFFFF");
         _targetButton = Id(Btn("切换实例", () => Navigate(PageId.Instances)), "ActiveInstance");
         _badge.MaxWidth = 185; _targetButton.Content = Row(8, Icon("\uE8B7"), One(_badge), Icon("\uE76C", 11));
-        var header = Pair(One(_heading), Row(12, _targetButton, account));
-        header.Margin = new(26, 16, 26, 16); body.Children.Add(header);
+        _header = Pair(One(_heading), Row(12, _targetButton, account));
+        body.Children.Add(_header);
         FrameworkElement[] pages = [ BuildHome(), BuildInstances(), BuildDiscoverPage(), BuildContentPage(), BuildImport(), BuildSettings(), BuildLogs() ];
         foreach (var page in pages) _pages.Children.Add(new ContentControl { Content = page, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed, IsTabStop = false });
         _scroll.Content = _pages; Grid.SetRow(_scroll, 1); body.Children.Add(_scroll);
+        _scroll.SizeChanged += (_, e) => FitViewport(e.NewSize.Width);
         _cancel = Id(Btn("取消任务", StopOrCancel), "CancelOrStop");
-        _cancel.Foreground = Brush("FFBFBA"); _cancel.Visibility = Visibility.Collapsed;
+        _cancel.Foreground = Brush(Danger); _cancel.Visibility = Visibility.Collapsed;
         var logs = Id(Btn("日志", () => Navigate(PageId.Logs), false, "\uE9D5"), "ShowLog");
         _status.MaxLines = 2; _status.TextTrimming = TextTrimming.CharacterEllipsis;
         _detail.Visibility = Visibility.Collapsed;
@@ -215,19 +229,31 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
         var area = Pair(Stack(3, Id(_status, "LauncherStatus"), One(_detail)), Row(8, _cancel, logs));
         var line = new Grid { ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition() } };
         Grid.SetColumn(area, 1); line.Children.Add(_indicator); line.Children.Add(area);
-        var footer = new Border { Child = Stack(5, _bar, line), Background = Brush("101E31"), BorderBrush = Brush("273C57"), BorderThickness = new(0, 1, 0, 0), Padding = new(22, 10, 20, 10) };
+        var footer = new Border { Child = Stack(5, _bar, line), Background = Brush("B5FFFFFF"), BorderBrush = Brush("E6FFFFFF"), BorderThickness = new(0, 1, 0, 0), Padding = new(22, 10, 20, 10) };
         Grid.SetRow(footer, 2); body.Children.Add(footer);
         return root;
     }
     private void LayoutFor(double width, double height)
     {
-        bool small = width < 970;
-        _rail.Width = new GridLength(small ? 78 : 196);
+        double rail = LauncherLayout.RailWidth(width);
+        bool small = rail < 100;
+        _rail.Width = new GridLength(rail);
         foreach (var item in _wideOnly) item.Visibility = small ? Visibility.Collapsed : Visibility.Visible;
-        _targetButton.Visibility = width < 650 ? Visibility.Collapsed : Visibility.Visible;
-        _pages.Margin = new Thickness(small ? 14 : 26, 0, small ? 14 : 26, 24);
+        _targetButton.Visibility = width < 690 ? Visibility.Collapsed : Visibility.Visible;
         _console.Height = Math.Max(340, height - 250);
-        LayoutHome(width, height);
+        FitViewport(_scroll.ActualWidth);
+    }
+    private void FitViewport(double viewport)
+    {
+        if (viewport <= 0) return;
+        // One width source in logical pixels; never mix a centered MaxWidth
+        // element with ScrollViewer's own horizontal alignment/translation.
+        var sizing = LauncherLayout.Measure(viewport, _scroll.ActualHeight);
+        double gutter = sizing.Gutter;
+        _header.Margin = new(gutter, 16, gutter, 12);
+        _pages.Margin = new(gutter, 6, gutter, 24);
+        _pages.Width = sizing.ContentWidth;
+        LayoutHome(sizing);
     }
     private void Navigate(PageId page)
     {
@@ -237,9 +263,12 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
         {
             bool selected = i == (int)page;
             _pages.Children[i].Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
-            _nav[i].Background = selected ? Fade("214D6D", "203655") : Brush("00000000");
-            _nav[i].BorderBrush = Brush(selected ? "397292" : "00000000");
-            _nav[i].Foreground = Brush(selected ? Sky : "B0C2DC");
+            _nav[i].Background = selected ? Fade("FAFFFFFF", "C9DAF4FF") : Brush("00000000");
+            _nav[i].BorderBrush = Brush(selected ? "EBFFFFFF" : "00000000");
+            _nav[i].Foreground = Brush(selected ? Sky : "3A566F");
+            _nav[i].FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+            _nav[i].Translation = new(0, 0, selected ? 6 : 0);
+            _nav[i].Shadow = selected ? new ThemeShadow() : null;
         }
         _scroll.ChangeView(null, 0, null, true);
         if (page == PageId.Content) RefreshContent();
@@ -273,8 +302,8 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
     private void Note(string message, bool error = false)
     {
         if (_disposed) return;
-        _status.Text = message; _status.Foreground = Brush(error ? "FFACA8" : Ink);
-        _indicator.Foreground = Brush(error ? "FF948D" : _operation != null ? Sky : Mint);
+        _status.Text = message; _status.Foreground = Brush(error ? Danger : Ink);
+        _indicator.Foreground = Brush(error ? Danger : _operation != null ? Sky : Mint);
         ToolTipService.SetToolTip(_status, message);
         Append($"[{DateTime.Now:HH:mm:ss}] {message}");
     }
@@ -340,7 +369,7 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
     }
     private async Task<bool> Confirm(string title, string body, string yes)
     {
-        var dialog = new ContentDialog { XamlRoot = XamlRoot, RequestedTheme = ElementTheme.Dark, Title = title, Content = Txt(body), PrimaryButtonText = yes, CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close };
+        var dialog = new ContentDialog { XamlRoot = XamlRoot, RequestedTheme = ElementTheme.Light, Title = title, Content = Txt(body), PrimaryButtonText = yes, CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close };
         return await dialog.ShowAsync() == ContentDialogResult.Primary && !_disposed;
     }
     public void Dispose()

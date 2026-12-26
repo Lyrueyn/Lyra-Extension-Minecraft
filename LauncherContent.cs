@@ -8,7 +8,7 @@ namespace LyraMinecraft;
 
 internal sealed partial class MinecraftLauncherView
 {
-    private const string ContentBlue = "83D4FF", ContentMuted = "A4BBD2";
+    private const string ContentBlue = Sky, ContentMuted = Muted;
     private const int ContentPageSize = 16, DiscoverPageSize = 10;
     private ComboBox _contentType = null!;
     private TextBlock _contentPath = null!, _contentCount = null!;
@@ -60,7 +60,7 @@ internal sealed partial class MinecraftLauncherView
         _contentType.SelectionChanged += (_, _) => ContentLoad(0);
         return Stack(12,
             Panel(Stack(10,
-                Pair(Txt("本地内容", 19, "F3F8FF", true), Row(8, _contentType, Btn("刷新", RefreshContent, false, "\uE72C"))),
+                Pair(Txt("本地内容", 19, Ink, true), Row(8, _contentType, Btn("刷新", RefreshContent, false, "\uE72C"))),
                 Pair(_contentPath, Btn("打开目录", OpenContentFolder, false, "\uE8B7")),
                 Pair(_contentCount, Row(6, _contentBack, _contentNext))), 16),
             _contentRows);
@@ -139,13 +139,13 @@ internal sealed partial class MinecraftLauncherView
             if (meta.PackFormat > 0) facts.Add($"包格式 {meta.PackFormat}");
             if (meta.Authors.Count != 0) facts.Add(string.Join("、", meta.Authors));
         }
-        var info = Stack(4, ContentLine(title, 2, 15, "F3F8FF", true),
+        var info = Stack(4, ContentLine(title, 2, 15, Ink, true),
             ContentLine(string.Join("  ·  ", facts), 2, 12, item.Enabled ? ContentBlue : ContentMuted));
         string file = Path.GetFileName(item.FullPath);
         if (title != file) info.Children.Add(ContentLine(file));
         var toggle = Btn(item.Enabled ? "禁用" : "启用", () => Change(false));
         var delete = Btn("删除", () => Change(true));
-        delete.Foreground = Brush("FFADAC");
+        delete.Foreground = Brush(Danger);
         var body = Stack(6, Pair(info, Row(6, toggle, delete)));
         if (!string.IsNullOrWhiteSpace(meta?.Description)) body.Children.Add(ContentLine(meta.Description, 2));
         return Panel(body, 14);
@@ -207,7 +207,7 @@ internal sealed partial class MinecraftLauncherView
         ResetDiscovery();
         return Stack(12,
             Panel(Stack(10,
-                Txt("Modrinth 资源发现", 19, "F3F8FF", true),
+                Txt("Modrinth 资源发现", 19, Ink, true),
                 Pair(_discoverQuery, Row(8, _discoverType, Btn("搜索", () => DiscoverSearch(0), true, "\uE721"))),
                 _discoverContext,
                 Pair(_discoverCount, Row(6, _discoverBack, _discoverNext))), 16),
@@ -264,7 +264,7 @@ internal sealed partial class MinecraftLauncherView
     private Border DiscoverCard(ModrinthSearchHit hit, string kind, string version, MinecraftLoaderKind loader, int revision)
     {
         bool pack = kind == "modpack";
-        var title = ContentLine(hit.Title, 2, 16, "F3F8FF", true);
+        var title = ContentLine(hit.Title, 2, 16, Ink, true);
         var credit = ContentLine($"{hit.Author}  ·  {hit.Downloads:N0} 次下载", 1, 12, ContentBlue);
         var details = Stack(4);
         details.Visibility = Visibility.Collapsed;
@@ -274,7 +274,7 @@ internal sealed partial class MinecraftLauncherView
         var versions = Btn("兼容版本", ShowVersions);
         if (kind == "mod" && loader == MinecraftLoaderKind.Vanilla) install.IsEnabled = false;
         if (!pack) ToolTipService.SetToolTip(install, "下载最新匹配版本及其必需依赖");
-        var lead = new Border { Width = 48, Height = 48, CornerRadius = new(11), Background = Brush("243F5B"), Child = Icon("\uE8B7", 20) };
+        var lead = new Border { Width = 48, Height = 48, CornerRadius = new(11), Background = Brush("D8F1FF"), Child = Icon("\uE8B7", 20) };
         if (Uri.TryCreate(hit.IconUrl, UriKind.Absolute, out var url) && url.Scheme == "https" && url.Host == "cdn.modrinth.com")
         {
             var image = new BitmapImage { DecodePixelWidth = 96 };
@@ -307,7 +307,7 @@ internal sealed partial class MinecraftLauncherView
                 details.Visibility = Visibility.Visible;
                 if (matches.Count == 0)
                 {
-                    details.Children.Add(Txt("未找到匹配版本。", 12, "FFBC9F"));
+                    details.Children.Add(Txt("未找到匹配版本。", 12, Danger));
                     install.IsEnabled = false;
                     return;
                 }

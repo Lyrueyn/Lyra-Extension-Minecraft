@@ -10,9 +10,10 @@ internal sealed partial class MinecraftLauncherView
 {
     private readonly ComboBox _versions = Choice(), _loaders = Choice("原版", "Fabric", "Quilt", "Forge", "NeoForge"), _builds = Choice("自动选择"), _targets = Choice();
     private readonly TextBox _newName = Entry("例如：星河生存");
-    private readonly TextBlock _heroInfo = Txt("", 15, "D1EAFE"), _versionInfo = Txt("", 12, Muted), _profileHint = Txt("", 13, Muted);
+    private readonly TextBlock _heroInfo = Txt("", 15, "285274"), _versionInfo = Txt("", 13, Muted), _profileHint = Txt("", 13, Muted);
     private readonly StackPanel _instanceList = Stack(10);
-    private readonly Grid _hero = new() { CornerRadius = new(21), Background = Fade("101F38", "285D86") };
+    private readonly Grid _hero = new() { CornerRadius = new(25), Background = Fade("EBFAFF", "B5E5FF"), BorderThickness = new(1.5), BorderBrush = Brush("EBFFFFFF") };
+    private StackPanel _heroCaption = null!;
     private readonly TextBlock _heroTitle = Txt("Minecraft", 44, Ink, true);
     private Grid _homeColumns = null!;
     private FrameworkElement _versionPanel = null!, _loaderLine = null!;
@@ -34,19 +35,21 @@ internal sealed partial class MinecraftLauncherView
     private FrameworkElement BuildHome()
     {
         if (File.Exists(_art)) _hero.Background = new ImageBrush { ImageSource = new BitmapImage(new Uri(_art)), Stretch = Stretch.UniformToFill, AlignmentX = AlignmentX.Center };
-        _hero.Children.Add(new Border { Background = Fade("95081226", "00081226"), IsHitTestVisible = false });
-        var edition = Txt("J A V A    E D I T I O N", 12, Sky, true);
+        Lift(_hero, 12);
+        _hero.Children.Add(new Border { Background = new LinearGradientBrush { StartPoint = new(0,0), EndPoint = new(1,0), GradientStops = {
+            new GradientStop { Color = ColorOf("BCF7FDFF") }, new GradientStop { Color = ColorOf("72F5FFFF"), Offset = .33 }, new GradientStop { Color = ColorOf("00FFFFFF"), Offset = .61 } } }, IsHitTestVisible = false });
+        var edition = Txt("JAVA EDITION", 12, Sky, true); edition.CharacterSpacing = 185;
         var eyebrow = Row(10, new Border { Width = 24, Height = 2, Background = Brush(Sky) }, edition);
         _launch = Id(Btn("启动游戏", () => Launch(true), true, "\uE768"), "LaunchGame");
-        _launch.Padding = new Thickness(26, 13, 26, 13); _launch.FontSize = 16;
+        _launch.Padding = new Thickness(28, 13, 28, 13); _launch.FontSize = 16; _launch.CornerRadius = new(16);
         _install = Id(Btn("仅安装", () => Launch(false), false, "\uE896"), "InstallOnly");
-        _install.MinHeight = 48; _install.Background = Brush("C9213954");
+        _install.MinHeight = 48; _install.Background = Brush("DEFFFFFF"); _install.CornerRadius = new(16);
+        Lift(_install, 5);
         _heroInfo.MaxLines = 2; _heroInfo.TextTrimming = TextTrimming.CharacterEllipsis;
         var actions = Row(12, _launch, _install); actions.Margin = new(0, 15, 0, 0);
-        var caption = Stack(6, eyebrow, _heroTitle, _heroInfo, actions);
+        var caption = _heroCaption = Stack(6, eyebrow, _heroTitle, _heroInfo, actions);
         caption.HorizontalAlignment = HorizontalAlignment.Left; caption.VerticalAlignment = VerticalAlignment.Center;
         caption.Margin = new Thickness(30, 18, 30, 18); _hero.Children.Add(caption);
-        _hero.SizeChanged += (_, e) => { _heroInfo.MaxWidth = Math.Max(240, e.NewSize.Width * .54); _hero.Height = Math.Clamp(e.NewSize.Width * .335, 248, 418); };
         _targets.SelectionChanged += (_, _) =>
         {
             if (_sync || _targets.SelectedIndex < 0) return;
@@ -74,36 +77,50 @@ internal sealed partial class MinecraftLauncherView
         _refresh = Id(Btn("刷新版本", () => _ = RefreshVersions(true), false, "\uE72C"), "RefreshVersions");
         _loaderLine = Pair(Field("加载器版本", Id(_builds, "LoaderVersion")), Btn("查询版本", QueryLoader, false, "\uE721"));
         _versionPanel = Stack(12, Split(Field("游戏版本", Id(_versions, "GameVersion")), Field("模组加载器", Id(_loaders, "Loader"))), _loaderLine, _versionInfo);
-        var config = Panel(Stack(15, Pair(Txt("游戏配置", 18, Ink, true), _refresh),
+        var config = Panel(Stack(15, Pair(SectionLabel("游戏配置", "\uE9E9"), _refresh),
             Field("当前实例", Id(_targets, "Target")), _profileHint, _versionPanel));
-        var shortcuts = Panel(Stack(12, Txt("快捷操作", 18, Ink, true),
-            Shortcut("新建独立实例", "隔离存档、模组和配置", "\uE710", "7BE3C0", () => Navigate(PageId.Instances)),
-            Shortcut("导入整合包", "本地文件、链接或项目", "\uE8B7", "B7AEFF", () => Navigate(PageId.Packs)),
+        var shortcuts = Panel(Stack(12, SectionLabel("快捷操作", "\uE945"),
+            Shortcut("新建独立实例", "隔离存档、模组和配置", "\uE710", "11876F", () => Navigate(PageId.Instances)),
+            Shortcut("导入整合包", "本地文件、链接或项目", "\uE8B7", "7956B9", () => Navigate(PageId.Packs)),
             Shortcut("发现资源", "从 Modrinth 获取内容", "\uE721", Sky, () => Navigate(PageId.Discover))));
         _homeColumns = Split(config, shortcuts);
         _homeColumns.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _homeColumns.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _homeColumns.RowSpacing = 14;
-        return Stack(18, _hero, _homeColumns);
+        return Stack(20, _hero, _homeColumns);
+    }
+    private static StackPanel SectionLabel(string title, string glyph)
+    {
+        var icon = Icon(glyph, 18); icon.Foreground = Brush(Sky);
+        var label = Row(9, icon, Txt(title, 18, Ink, true)); label.MinHeight = 37; return label;
     }
     private static Button Shortcut(string text, string detail, string glyph, string color, Action action)
     {
-        var b = Btn(text, action); b.Padding = new(12, 11, 12, 11); b.Background = Brush("751F344E");
+        var b = Btn(text, action); b.Padding = new(14, 11, 14, 11); b.Background = Fade("DFFFFFFF", "89FFFFFF");
+        b.BorderBrush = Brush("F2FFFFFF"); b.CornerRadius = new(15); Lift(b, 4);
         b.HorizontalContentAlignment = b.HorizontalAlignment = HorizontalAlignment.Stretch;
         var icon = Icon(glyph, 18); icon.Foreground = Brush(color);
-        var tile = new Border { Width = 36, Height = 36, Background = Brush("19" + color), CornerRadius = new(10), Child = icon };
+        var tile = new Border { Width = 40, Height = 40, Background = Fade("18" + color,"30" + color,true), CornerRadius = new(13), Child = icon };
         b.Content = Pair(Row(12, tile, Stack(2, Txt(text, 14, Ink, true), Txt(detail, 12, Muted))), Icon("\uE76C", 12));
         return b;
     }
-    private void LayoutHome(double width, double height)
+    private void LayoutHome(LauncherLayout sizing)
     {
-        bool vertical = width < 820;
+        var width = sizing.ContentWidth;
+        bool vertical = sizing.StackCards;
+        var inset = Math.Clamp(width * .041, 16, 74);
+        _heroCaption.Margin = new(inset, 15, 12, 15);
+        _heroInfo.MaxWidth = Math.Max(190, width * .48);
+        _hero.Height = sizing.HeroHeight;
+        _heroTitle.CharacterSpacing = -35;
+        if (_hero.Background is ImageBrush image) image.AlignmentX = width < 540 ? AlignmentX.Center : width < 690 ? AlignmentX.Right : AlignmentX.Center;
+        _hero.Children[0].Opacity = width < 690 ? 1 : .72;
         _homeColumns.ColumnDefinitions[0].Width = new GridLength(1.47, GridUnitType.Star);
         _homeColumns.ColumnDefinitions[1].Width = vertical ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         var secondary = (FrameworkElement)_homeColumns.Children[1];
         Grid.SetRow(secondary, vertical ? 1 : 0); Grid.SetColumn(secondary, vertical ? 0 : 1);
         Grid.SetColumnSpan((FrameworkElement)_homeColumns.Children[0], vertical ? 2 : 1);
-        _heroTitle.FontSize = vertical ? 35 : width > 1520 ? 56 : 46;
+        _heroTitle.FontSize = Math.Clamp(width * .056, 33, 76);
     }
     private void ReloadLocal(string? selected)
     {
@@ -245,7 +262,7 @@ internal sealed partial class MinecraftLauncherView
                 if (_disposed) return;
                 ReloadLocal(_prefs.Instance); Persist(); _ = RefreshVersions(false); Note($"已删除实例：{instance.Name}");
             }));
-            delete.Foreground = Brush("FFACA8");
+            delete.Foreground = Brush(Danger);
             var meta = $"{instance.Version}  ·  {LoaderText(instance.Loader)} {instance.LoaderVersion}";
             var info = Stack(4, Txt(instance.Name, 16, Ink, true), Txt(meta, 13, Muted));
             ToolTipService.SetToolTip(info, instance.Directory);
