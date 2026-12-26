@@ -73,10 +73,13 @@ public sealed class ModrinthService
     public async Task<IReadOnlyList<ModrinthVersion>> GetVersionsAsync(string projectId, string gameVersion,
         MinecraftLoaderKind loader, CancellationToken ct = default, bool filterLoader = true)
     {
-        string url = "https://api.modrinth.com/v2/project/" + Uri.EscapeDataString(projectId) + "/version" +
-                     "?game_versions=" + Uri.EscapeDataString(JsonSerializer.Serialize(new[] { gameVersion }));
+        string url = "https://api.modrinth.com/v2/project/" + Uri.EscapeDataString(projectId) + "/version";
+        var query = new List<string>();
+        if (!string.IsNullOrWhiteSpace(gameVersion))
+            query.Add("game_versions=" + Uri.EscapeDataString(JsonSerializer.Serialize(new[] { gameVersion })));
         if (filterLoader && loader != MinecraftLoaderKind.Vanilla)
-            url += "&loaders=" + Uri.EscapeDataString(JsonSerializer.Serialize(new[] { LoaderId(loader) }));
+            query.Add("loaders=" + Uri.EscapeDataString(JsonSerializer.Serialize(new[] { LoaderId(loader) })));
+        if (query.Count > 0) url += "?" + string.Join("&", query);
         using var doc = await GetJsonAsync(url, ct);
         var list = new List<ModrinthVersion>();
         if (doc.RootElement.ValueKind != JsonValueKind.Array) return list;
@@ -129,6 +132,8 @@ public sealed class ModrinthService
         if (!visited.Add(projectId)) return new ModrinthInstallResult(projectId, projectId, "", "", 0);
         var project = await GetProjectAsync(projectId, ct);
         string actualType = project?.ProjectType ?? projectType ?? "mod";
+        if (actualType == "modpack")
+            throw new InvalidOperationException("整合包请使用 MinecraftModpackService.ImportFromModrinthAsync 导入。");
         var versions = await GetVersionsAsync(projectId, gameVersion, loader, ct, actualType is "mod" or "modpack");
         if (versions.Count == 0)
             throw new InvalidOperationException($"没有找到 {project?.Title ?? projectId} 的 {gameVersion} 兼容版本。");
@@ -159,7 +164,7 @@ public sealed class ModrinthService
         return new ModrinthInstallResult(projectId, project?.Title ?? version.Name, version.VersionNumber, target, deps);
     }
 
-    private async Task<ModrinthProject?> GetProjectAsync(string projectId, CancellationToken ct)
+    public async Task<ModrinthProject?> GetProjectAsync(string projectId, CancellationToken ct = default)
     {
         lock (CacheLock)
             if (_projectCache.TryGetValue(projectId, out var cached)) return cached;

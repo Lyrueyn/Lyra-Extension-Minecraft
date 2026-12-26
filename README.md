@@ -43,6 +43,7 @@ dist/lyra-ext-minecraft.zip
 - `MinecraftNativeExtension.cs`：`INativeExtension` 入口，返回 `MinecraftLauncherView`
 - `MinecraftLauncherService.cs`：启动核心，不依赖 WinUI；使用 CmlLib.Core
 - `MinecraftContentService.cs`：本地 mods / resourcepacks / shaderpacks 列表、启用禁用、删除、哈希校验
+- `MinecraftContentMetadataService.cs`：读取 Fabric / Quilt / Forge / NeoForge 模组与资源包/光影包内部元数据
 - `ModrinthService.cs`：Modrinth 搜索、版本筛选、主文件下载、SHA-512 校验、必需依赖递归安装
 - `MinecraftModpackService.cs`：`.mrpack` 解析、加载器解析、文件下载、overrides / client-overrides 解压
 - `MinecraftLauncherView.cs`：临时验证界面，只用了原生 WinUI 控件；正式界面可以整体替换
@@ -66,6 +67,10 @@ dist/lyra-ext-minecraft.zip
 - `.mrpack` 整合包 URL 导入（`ImportFromUrlAsync`）
 - 启动参数：窗口尺寸、全屏、服务器快速加入、额外 JVM 参数、手动 Java 路径
 - 实例管理：`GetInstances` / `LaunchInstanceAsync` / `DeleteInstance`
+- 加载器版本列表：Fabric / Quilt / Forge / NeoForge 可按游戏版本查询并选择具体版本
+- Modrinth 整合包：支持按项目 ID / slug / 网页地址选择最新兼容版本并导入
+- 本地内容元数据：模组名称、版本、作者、加载器；资源包/光影包描述与 pack_format
+- 启动已有实例时保留原加载器和创建时间，不再把实例元数据覆盖成 Vanilla
 
 ## 当前先做到什么
 
@@ -73,7 +78,7 @@ dist/lyra-ext-minecraft.zip
 
 - 支持离线账号、微软账号入口、原版安装、Java 自动获取、启动、日志
 - 支持 Fabric / Forge / NeoForge 安装；Quilt 已有代码但测试时 Quilt API 的 TLS 握手失败，需要在网络正常时再验一次
-- 整合包导入、CurseForge 下载暂未接入
+- 整合包导入核心已接入；CurseForge 下载暂未接入
 - 界面是临时的原生 WinUI 表单，后续由正式 UI 替换
 - Modrinth 搜索/下载和本地内容管理目前只有核心服务，临时界面还没加按钮；正式 UI 可以直接调用
 
@@ -87,9 +92,13 @@ dist/lyra-ext-minecraft.zip
 - Modrinth 搜索 `iris`，自动递归安装 Sodium 依赖
 - 合成 `.mrpack` 导入：`mods/example.jar` 下载并校验，`overrides` + `client-overrides` 解压，实例目录与 metadata 生成
 - `.mrpack` URL 导入：通过本地 HTTP 服务下载测试整合包并解压，实例列表读取到元数据
+- 加载器版本接口：Fabric / Quilt / Forge / NeoForge（含 1.20.1 旧版 NeoForge）均能查询到版本列表
+- 内容元数据：Fabric / Quilt / Forge 合成模组、资源包、光影包均解析出名称/版本/作者/描述
+- Modrinth 整合包项目查询与版本筛选：Fabulously Optimized 1.20.4 Fabric 找到 26 个版本；直接 InstallAsync 会被明确拒绝而不是把 .mrpack 丢进 mods
+- 启动已有 Fabric 实例时 `LaunchInstanceAsync` 的元数据保留逻辑通过测试
 - 尚未用真实微软账号完成授权；Quilt 安装尚未在正常网络下确认
 
-## 构建
+## 主程序集成
 
 主程序只通过 `extensions-native/*/extension.json` 扫描本仓库的构建产物，不引用本仓库源码。
 
@@ -107,11 +116,13 @@ dist/lyra-ext-minecraft.zip
 - `StopGame()` / `CancelInstall()`
 - `ListInstances(gameDirectory)` / `GetInstanceDirectory(gameDirectory, name)`
 - `GetInstances(gameDirectory)` / `LaunchInstanceAsync(...)` / `DeleteInstance(...)`
+- `GetLoaderVersionsAsync(loader, gameVersion, ct)`：返回 `LoaderVersionInfo(Version, Channel)`，最新在前
 
 ### `MinecraftContentService`
 
 - `List(gameDir, kind)`、`SetEnabled(...)`、`Delete(...)`
 - `kind`：`Mods` / `ResourcePacks` / `ShaderPacks`
+- `MinecraftContentMetadataService.Describe(gameDir, kind, name)`：读取模组/资源包/光影包的标题、版本、ID、作者、描述
 
 ### `ModrinthService`
 
@@ -119,6 +130,8 @@ dist/lyra-ext-minecraft.zip
 - `GetVersionsAsync(projectId, gameVersion, loader, ct)`
 - `InstallAsync(gameDirectory, projectId, projectType, gameVersion, loader, ct)`
   - 自动根据项目类型放进 mods / resourcepacks / shaderpacks，校验 SHA-512，递归安装必需依赖
+  - 传入 modpack 会明确报错，避免把 `.mrpack` 当模组下载；请改用下面的 `ImportFromModrinthAsync`
+- `GetProjectAsync(projectId, ct)`：查询项目信息（类型、标题、slug）
 
 ### `MinecraftModpackService`
 
@@ -129,6 +142,7 @@ dist/lyra-ext-minecraft.zip
   - 解压 `overrides` 和 `client-overrides`
   - 返回实例目录、目标版本、加载器版本、已下载文件数和解压数
 - `ImportFromUrlAsync(launcher, gameDirectory, url, instanceName, progress, ct)`：下载远程 `.mrpack` 后按同样流程导入
+- `ImportFromModrinthAsync(launcher, gameDirectory, projectOrUrl, gameVersion, loader, instanceName, progress, ct)`：按项目 ID / slug / Modrinth 网页地址选择最新兼容 `.mrpack` 并导入
 
 
 ## 许可证

@@ -1,6 +1,7 @@
 extern alias NeoForgePkg;
 using System.Diagnostics;
 using System.Text.Json;
+using System.Xml.Linq;
 using CmlLib.Core;
 using CmlLib.Core.Auth;
 using CmlLib.Core.Auth.Microsoft;
@@ -31,6 +32,7 @@ public sealed class MinecraftLaunchOptions
 }
 
 public sealed record MinecraftInstanceInfo(string Name, string Directory, string Version, string Loader, string LoaderVersion, string CreatedAt);
+public sealed record LoaderVersionInfo(string Version, string Channel);
 
 /// <summary>
 /// 启动核心：不依赖任何 WinUI 类型，后续 UI 可以完全替换而不动这一层。
@@ -425,6 +427,113 @@ public sealed class MinecraftLauncherService
         catch { return false; }
     }
 
+    /// <summary>查询某个加载器对指定 Minecraft 版本可用的版本列表（最新在前）。</summary>
+    public async Task<IReadOnlyList<LoaderVersionInfo>> GetLoaderVersionsAsync(MinecraftLoaderKind loader,
+        string gameVersion, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(gameVersion)) return Array.Empty<LoaderVersionInfo>();
+        if (loader == MinecraftLoaderKind.Vanilla) return Array.Empty<LoaderVersionInfo>();
+        string mc = gameVersion.Trim();
+        try
+        {
+            if (loader is MinecraftLoaderKind.Fabric or MinecraftLoaderKind.Quilt)
+            {
+                string baseUrl = loader == MinecraftLoaderKind.Fabric
+                    ? "https://meta.fabricmc.net/v2/versions/loader/"
+                    : "https://meta.quiltmc.org/v3/versions/loader/";
+                byte[] bytes = await HttpGetBytesAsync(baseUrl + Uri.EscapeDataString(mc), ct);
+                using var doc = JsonDocument.Parse(bytes);
+                var result = new List<LoaderVersionInfo>();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in doc.RootElement.EnumerateArray())
+                    {
+                        if (!item.TryGetProperty("loader", out var l) || l.ValueKind != JsonValueKind.Object) continue;
+                        string version = GetJsonString(l, "version");
+                        if (string.IsNullOrWhiteSpace(version) || !seen.Add(version)) continue;
+                        string lower = version.ToLowerInvariant();
+                        string channel = lower.Contains("beta") ? "beta"
+                            : (lower.Contains("alpha") || lower.Contains("snapshot")) ? "alpha" : "stable";
+                        result.Add(new LoaderVersionInfo(version, channel));
+                    }
+                }
+                return result;
+            }
+            if (loader == MinecraftLoaderKind.Forge)
+            {
+                var versions = await GetMavenVersionsAsync(
+                    "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml", ct);
+                string prefix = mc + "-";
+                return versions
+                    .Where(v => v.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    .Select(v => new LoaderVersionInfo(v[prefix.Length..], ChannelOf(v)))
+                    .DistinctBy(v => v.Version)
+                    .Reverse()
+                    .ToList();
+            }
+            // NeoForge 1.20.1 是旧 net.neoforged:forge 坐标；之后是 neoforge 坐标，版本号按 MC 版本重排（1.20.4→20.4.x）。
+            if (mc == "1.20.1")
+            {
+                var legacy = await GetMavenVersionsAsync(
+                    "https://maven.neoforged.net/releases/net/neoforged/forge/maven-metadata.xml", ct);
+                string prefix = mc + "-";
+                return legacy.Where(v => v.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    .Select(v => new LoaderVersionInfo(v[prefix.Length..], ChannelOf(v)))
+                    .DistinctBy(v => v.Version).Reverse().ToList();
+            }
+            var neo = await GetMavenVersionsAsync(
+                "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml", ct);
+            string neoPrefix = mc.StartsWith("1.", StringComparison.Ordinal) ? mc[2..] + "." : mc + ".";
+            return neo.Where(v => v.StartsWith(neoPrefix, StringComparison.OrdinalIgnoreCase))
+                .Select(v => new LoaderVersionInfo(v, ChannelOf(v)))
+                .DistinctBy(v => v.Version).Reverse().ToList();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogReceived?.Invoke("查询加载器版本失败：" + ex.Message);
+            throw new HttpRequestException("查询加载器版本失败：" + ex.Message, ex);
+        }
+    }
+
+    private static string ChannelOf(string version)
+    {
+        string lower = version.ToLowerInvariant();
+        if (lower.Contains("beta")) return "beta";
+        if (lower.Contains("alpha") || lower.Contains("snapshot")) return "alpha";
+        return "stable";
+    }
+
+    private static async Task<List<string>> GetMavenVersionsAsync(string url, CancellationToken ct)
+    {
+        byte[] bytes = await HttpGetBytesAsync(url, ct);
+        using var stream = new MemoryStream(bytes);
+        var doc = XDocument.Load(stream);
+        return doc.Descendants("version").Select(x => x.Value.Trim()).Where(v => v.Length > 0).ToList();
+    }
+
+    private static async Task<byte[]> HttpGetBytesAsync(string url, CancellationToken ct)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(40) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("LyraViewer/0.1.0 (https://github.com/Lyrueyn/Lyra-Viewer)");
+        Exception? last = null;
+        for (int attempt = 1; attempt <= 3; attempt++)
+        {
+            try
+            {
+                using var resp = await http.GetAsync(url, ct);
+                resp.EnsureSuccessStatusCode();
+                return await resp.Content.ReadAsByteArrayAsync(ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                last = ex;
+                if (attempt < 3) await Task.Delay(800 * attempt, ct);
+            }
+        }
+        throw last ?? new HttpRequestException("请求失败");
+    }
+
     private static string GetJsonString(JsonElement element, string name, string fallback = "") =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString() ?? fallback
@@ -448,15 +557,34 @@ public sealed class MinecraftLauncherService
         catch { }
         try
         {
+            string metaPath = Path.Combine(dir, "instance.json");
+            string? oldVersion = null, oldLoader = null, oldLoaderVersion = null, oldCreated = null;
+            if (File.Exists(metaPath))
+            {
+                try
+                {
+                    using var old = JsonDocument.Parse(File.ReadAllText(metaPath));
+                    oldVersion = GetJsonString(old.RootElement, "version");
+                    oldLoader = GetJsonString(old.RootElement, "loader");
+                    oldLoaderVersion = GetJsonString(old.RootElement, "loaderVersion");
+                    oldCreated = GetJsonString(old.RootElement, "createdAt");
+                }
+                catch { }
+            }
+            // 启动已有实例时 InstallAndLaunchAsync 只知道目标版本、不知道它原来的加载器；
+            // 版本没变就保留原加载器/创建时间，否则会把 Forge/Fabric 实例元数据覆盖成 Vanilla。
+            bool sameVersion = !string.IsNullOrWhiteSpace(oldVersion) && oldVersion == versionName;
             var meta = new
             {
                 name = Path.GetFileName(dir),
                 version = versionName,
-                loader = loader.ToString(),
-                loaderVersion = loaderVersion ?? "",
-                createdAt = DateTimeOffset.Now,
+                loader = sameVersion && !string.IsNullOrWhiteSpace(oldLoader) ? oldLoader : loader.ToString(),
+                loaderVersion = sameVersion && !string.IsNullOrWhiteSpace(oldLoaderVersion)
+                    ? oldLoaderVersion : loaderVersion ?? "",
+                createdAt = sameVersion && !string.IsNullOrWhiteSpace(oldCreated)
+                    ? oldCreated : DateTimeOffset.Now.ToString("O"),
             };
-            File.WriteAllText(Path.Combine(dir, "instance.json"), JsonSerializer.Serialize(meta,
+            File.WriteAllText(metaPath, JsonSerializer.Serialize(meta,
                 new JsonSerializerOptions { WriteIndented = true }));
         }
         catch { }

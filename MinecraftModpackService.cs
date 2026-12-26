@@ -140,6 +140,49 @@ public sealed class MinecraftModpackService
         }
     }
 
+    /// <summary>从 Modrinth 项目（ID / slug / 网页地址）选择最新兼容的 .mrpack 并导入实例。</summary>
+    public async Task<ModpackImportResult> ImportFromModrinthAsync(MinecraftLauncherService launcher,
+        string gameDirectory, string projectOrUrl, string? gameVersion = null,
+        MinecraftLoaderKind? loader = null, string? instanceName = null,
+        IProgress<ModpackProgress>? progress = null, CancellationToken ct = default)
+    {
+        string projectId = projectOrUrl.Trim();
+        if (Uri.TryCreate(projectId, UriKind.Absolute, out var uri) &&
+            (uri.Host.EndsWith("modrinth.com", StringComparison.OrdinalIgnoreCase)))
+        {
+            var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            int skip = (segments.Length > 0 && (segments[0] == "modpack" || segments[0] == "project")) ? 1 : 0;
+            projectId = segments.Length > skip ? segments[skip] : projectId;
+        }
+        if (string.IsNullOrWhiteSpace(projectId)) throw new InvalidOperationException("Modrinth 项目 ID 为空。");
+        var modrinth = new ModrinthService();
+        progress?.Report(new ModpackProgress("查询整合包", 0, projectId));
+        var project = await modrinth.GetProjectAsync(projectId, ct)
+            ?? throw new InvalidOperationException("没有找到 Modrinth 项目：" + projectId);
+        if (!string.Equals(project.ProjectType, "modpack", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(project.Title + " 不是整合包项目（类型：" + project.ProjectType + "）。");
+        bool filterLoader = loader.HasValue && loader.Value != MinecraftLoaderKind.Vanilla;
+        var versions = await modrinth.GetVersionsAsync(project.Id, gameVersion ?? "",
+            loader ?? MinecraftLoaderKind.Vanilla, ct, filterLoader);
+        if (versions.Count == 0) throw new InvalidOperationException("没有找到符合条件的整合包版本：" + project.Title);
+        var version = versions[0];
+        var file = version.Files.FirstOrDefault(f => f.Primary && f.Filename.EndsWith(".mrpack", StringComparison.OrdinalIgnoreCase))
+                   ?? version.Files.FirstOrDefault(f => f.Filename.EndsWith(".mrpack", StringComparison.OrdinalIgnoreCase));
+        if (file == null) throw new InvalidDataException("该 Modrinth 版本没有 .mrpack 文件。");
+        string temp = Path.Combine(Path.GetTempPath(), "lyra_modrinth_" + Guid.NewGuid().ToString("N") + ".mrpack");
+        try
+        {
+            progress?.Report(new ModpackProgress("下载整合包", 0, project.Title + " " + version.VersionNumber));
+            await DownloadAsync(file.Url, temp, file.Sha512, file.Sha1, ct);
+            progress?.Report(new ModpackProgress("下载整合包", 1, project.Title + " " + version.VersionNumber));
+            return await ImportAsync(launcher, gameDirectory, temp, instanceName, progress, ct);
+        }
+        finally
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+        }
+    }
+
     private static int ExtractOverrides(ZipArchive archive, string instanceDir, string prefix)
     {
         int count = 0;
