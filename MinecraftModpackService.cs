@@ -151,7 +151,8 @@ public sealed class MinecraftModpackService
             (uri.Host.EndsWith("modrinth.com", StringComparison.OrdinalIgnoreCase)))
         {
             var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            int skip = (segments.Length > 0 && (segments[0] == "modpack" || segments[0] == "project")) ? 1 : 0;
+            // modrinth.com/<类型>/<slug>[/version/<版本id>]；类型包括 modpack/mod/resourcepack/shader 等。
+            int skip = segments.Length > 1 ? 1 : 0;
             projectId = segments.Length > skip ? segments[skip] : projectId;
         }
         if (string.IsNullOrWhiteSpace(projectId)) throw new InvalidOperationException("Modrinth 项目 ID 为空。");
