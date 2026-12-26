@@ -1,476 +1,355 @@
 using Lyra.NativeExtensions;
-using Microsoft.UI;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using System.Text.Json;
+using System.Collections.Concurrent;
+using static LyraMinecraft.LauncherStorage;
+using Windows.UI;
 
 namespace LyraMinecraft;
 
-/// <summary>临时验证界面：原生 WinUI 控件，后续可整体替换为正式 UI。</summary>
-internal sealed class MinecraftLauncherView : UserControl, IDisposable
+/// <summary>独立的原生视图；服务和设置随当前扩展窗口生存。</summary>
+internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
 {
+    private const string Ink = "F1F6FF", Muted = "A4B8D5", Sky = "80DCFF", Mint = "74E9BD";
     private readonly MinecraftLauncherService _service = new();
-    private readonly string _defaultGameDir;
-    private readonly string _settingsPath;
-    private readonly TextBox _gameDirBox;
-    private readonly TextBox _usernameBox;
-    private readonly TextBox _memoryBox;
-    private readonly ComboBox _versionBox;
-    private readonly ComboBox _loaderBox;
-    private readonly Button _loginButton;
-    private readonly Button _logoutButton;
-    private readonly TextBlock _accountText;
-    private readonly Button _refreshButton;
-    private readonly Button _launchButton;
-    private readonly Button _installButton;
-    private readonly Button _stopButton;
-    private readonly ProgressBar _progress;
-    private readonly TextBlock _statusText;
-    private readonly TextBlock _progressText;
-    private readonly TextBox _logBox;
-    private CancellationTokenSource? _viewCts;
-    private bool _initialized;
-    private bool _disposed;
+    private readonly DispatcherQueue _ui;
+    private readonly string _settingsPath, _art;
+    private readonly Preferences _prefs;
+    private readonly CancellationTokenSource _lifetime = new();
+    private CancellationTokenSource? _operation;
+    private bool _disposed, _loaded, _sync, _running;
+    private bool Busy => _operation != null || _running;
+    private readonly ConcurrentQueue<string> _lines = new();
+    private readonly DispatcherQueueTimer _flush;
+    private readonly TextBox _console = new() { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 340, FontFamily = new FontFamily("Consolas"), FontSize = 13, Background = Brush("091221"), Padding = new Thickness(16), PlaceholderText = "安装和游戏运行时的输出会显示在这里。" };
+    private readonly TextBlock _status = Txt("准备就绪", 13, Ink), _detail = Txt("", 12, Muted), _heading = Txt("", 24, Ink, true), _badge = Txt("", 13, Sky), _user = Txt("", 14, Ink, true), _identity = Txt("", 12, Muted), _indicator = Txt("●", 11, Mint);
+    private readonly ProgressBar _bar = new() { Minimum = 0, Maximum = 100, Foreground = Brush(Sky), Visibility = Visibility.Collapsed };
+    private readonly ScrollViewer _scroll = new() { HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    private readonly Grid _pages = new() { MaxWidth = 1440 };
+    private readonly List<Button> _nav = new();
+    private readonly List<FrameworkElement> _wideOnly = new();
+    private readonly ColumnDefinition _rail = new();
+    private Button _cancel = null!, _targetButton = null!;
+    private enum PageId { Home, Instances, Discover, Content, Packs, Settings, Logs }
+    private PageId _page;
+    private static readonly (string title, string glyph)[] Sections =
+    [ ("启动游戏", "\uE768"), ("实例管理", "\uE8B7"), ("资源发现", "\uE721"), ("本地内容", "\uE8F1"), ("导入整合包", "\uE896"), ("启动设置", "\uE713"), ("运行日志", "\uE9D5") ];
 
     public MinecraftLauncherView(NativeExtensionContext context)
     {
+        _ui = DispatcherQueue;
+        _art = Path.Combine(context.ExtensionDirectory, "Assets", "Valley.png");
         _settingsPath = Path.Combine(context.DataDirectory, "settings.json");
-        var saved = LoadSettings();
-        _defaultGameDir = string.IsNullOrWhiteSpace(saved?.GameDirectory)
-            ? Path.Combine(context.DataDirectory, ".minecraft")
-            : saved!.GameDirectory;
-        string initialUsername = string.IsNullOrWhiteSpace(saved?.Username) ? "Player" : saved!.Username!;
-        int initialMemory = saved?.MemoryMb is >= 512 ? saved.MemoryMb : 2048;
-        int initialLoader = Math.Clamp(saved?.LoaderIndex ?? 0, 0, 4);
+        _prefs = ReadPreferences(context.DataDirectory, Append);
         RequestedTheme = ElementTheme.Dark;
-
-        var title = new TextBlock
-        {
-            Text = "Minecraft 启动器",
-            FontSize = 26,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Colors.White),
-        };
-        var subtitle = new TextBlock
-        {
-            Text = "核心验证界面 · CmlLib.Core 原生插件 · 支持离线 / 微软账号、原版与 Fabric / Quilt / Forge / NeoForge 安装、Java 自动获取与启动",
-            FontSize = 13,
-            Opacity = 0.65,
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = new SolidColorBrush(Colors.White),
-        };
-
-        _gameDirBox = MakeTextBox(_defaultGameDir);
-        _usernameBox = MakeTextBox(initialUsername);
-        _memoryBox = MakeTextBox(initialMemory.ToString());
-        _versionBox = new ComboBox
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            PlaceholderText = "先点「刷新版本」",
-        };
-        _loaderBox = new ComboBox
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Items = { "原版", "Fabric", "Quilt", "Forge", "NeoForge" },
-            SelectedIndex = initialLoader,
-        };
-        _accountText = new TextBlock
-        {
-            Text = "当前账号：离线模式",
-            Foreground = new SolidColorBrush(Colors.White),
-        };
-        _loginButton = MakeButton("微软账号登录");
-        _logoutButton = MakeButton("退出微软账号");
-        _logoutButton.IsEnabled = false;
-        _loginButton.Click += async (_, _) => await LoginMicrosoftAsync();
-        _logoutButton.Click += async (_, _) => await LogoutMicrosoftAsync();
-
-        _refreshButton = MakeButton("刷新版本");
-        _launchButton = MakeButton("安装并启动");
-        _installButton = MakeButton("仅安装");
-        _stopButton = MakeButton("取消 / 停止游戏");
-        _stopButton.IsEnabled = false;
-        _refreshButton.Click += async (_, _) => await RefreshVersionsAsync();
-        _launchButton.Click += async (_, _) => await InstallAsync(launch: true);
-        _installButton.Click += async (_, _) => await InstallAsync(launch: false);
-        _stopButton.Click += (_, _) => StopOrCancel();
-
-        _progress = new ProgressBar
-        {
-            Height = 6,
-            IsIndeterminate = false,
-            Value = 0,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-        };
-        _statusText = new TextBlock
-        {
-            Text = "正在准备…",
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = new SolidColorBrush(Colors.White),
-        };
-        _progressText = new TextBlock
-        {
-            Text = "",
-            FontSize = 12,
-            Opacity = 0.65,
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = new SolidColorBrush(Colors.White),
-        };
-        _logBox = new TextBox
-        {
-            IsReadOnly = true,
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            MinHeight = 180,
-            MaxHeight = 320,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch,
-            PlaceholderText = "安装 / 启动日志会显示在这里",
-        };
-
-        var root = new StackPanel
-        {
-            Spacing = 10,
-            Padding = new Thickness(28, 24, 28, 24),
-            Children =
-            {
-                title, subtitle,
-                Label("游戏目录（默认独立目录，不碰系统 .minecraft）"),
-                _gameDirBox,
-                Label("版本（正式版；已安装的自定义版本也会列出）"),
-                _versionBox,
-                Label("加载器（原生核心支持；第一版自动选择最新稳定版）"),
-                _loaderBox,
-                Label("账号"),
-                _accountText,
-                new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 8,
-                    Children = { _loginButton, _logoutButton },
-                },
-                Label("离线玩家名"),
-                _usernameBox,
-                Label("最大内存（MB）"),
-                _memoryBox,
-                new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 8,
-                    Children = { _refreshButton, _launchButton, _installButton, _stopButton },
-                },
-                _progress,
-                _statusText,
-                _progressText,
-                Label("日志"),
-                _logBox,
-            },
-        };
-        Content = new ScrollViewer
-        {
-            Content = root,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-        };
-
+        HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        VerticalContentAlignment = VerticalAlignment.Stretch;
+        _sync = true;
+        Content = BuildShell();
+        _sync = false;
         _service.StatusChanged += OnStatus;
         _service.ProgressChanged += OnProgress;
-        _service.LogReceived += OnLog;
-        _service.GameExited += OnGameExited;
-        Loaded += (_, _) =>
-        {
-            if (_initialized) return;
-            _initialized = true;
-            _ = RefreshVersionsAsync();
-            _ = TryRestoreMicrosoftAsync();
-        };
+        _service.LogReceived += Append;
+        _service.GameExited += OnExit;
+        _flush = _ui.CreateTimer();
+        _flush.Interval = TimeSpan.FromMilliseconds(250);
+        _flush.Tick += Flush;
+        SizeChanged += (_, e) => LayoutFor(e.NewSize.Width, e.NewSize.Height);
+        Loaded += Initialize;
     }
 
-    private static TextBlock Label(string text) => new()
+    private async void Initialize(object sender, RoutedEventArgs args)
     {
-        Text = text,
-        FontSize = 12,
-        Opacity = 0.72,
-        Foreground = new SolidColorBrush(Colors.White),
-    };
-
-    private static TextBox MakeTextBox(string text) => new()
-    {
-        Text = text,
-        HorizontalAlignment = HorizontalAlignment.Stretch,
-    };
-
-    private static Button MakeButton(string text) => new()
-    {
-        Content = text,
-        MinWidth = 96,
-    };
-
-    private LauncherSettings? LoadSettings()
-    {
-        try
-        {
-            if (!File.Exists(_settingsPath)) return null;
-            return JsonSerializer.Deserialize<LauncherSettings>(File.ReadAllText(_settingsPath));
-        }
-        catch { return null; }
-    }
-
-    private void SaveSettings()
-    {
-        try
-        {
-            int.TryParse(_memoryBox.Text.Trim(), out int memory);
-            var snapshot = new LauncherSettings
+        if (_loaded || _disposed) return;
+        _loaded = true;
+        _flush.Start();
+        LayoutFor(ActualWidth, ActualHeight);
+        Navigate(PageId.Home);
+        ReloadLocal(_prefs.Instance);
+        UpdateAccount();
+        // 先展示本地版本和实例，网络慢或不可用时仍能浏览。
+        _ = RefreshVersions(false);
+        if (_prefs.RestoreMicrosoft)
+            await Work("正在恢复微软账号…", async ct =>
             {
-                GameDirectory = _gameDirBox.Text.Trim(),
-                Username = _usernameBox.Text.Trim(),
-                MemoryMb = memory >= 512 ? memory : 2048,
-                LoaderIndex = Math.Clamp(_loaderBox.SelectedIndex, 0, 4),
-            };
-            File.WriteAllText(_settingsPath, JsonSerializer.Serialize(snapshot));
-        }
-        catch { }
-    }
-
-    private void Ui(Action action)
-    {
-        if (_disposed) return;
-        try
-        {
-            if (DispatcherQueue.HasThreadAccess) action();
-            else DispatcherQueue.TryEnqueue(() => { if (!_disposed) action(); });
-        }
-        catch { }
-    }
-
-    private void OnStatus(string message) => Ui(() =>
-    {
-        _statusText.Text = message;
-        _progress.IsIndeterminate = false;
-    });
-
-    private void OnProgress(double ratio, string text) => Ui(() =>
-    {
-        _progress.IsIndeterminate = false;
-        _progress.Value = Math.Clamp(ratio, 0, 1) * 100;
-        _progressText.Text = text;
-    });
-
-    private void OnLog(string line) => Ui(() => AppendLog(line));
-
-    private void OnGameExited(int? code) => Ui(() =>
-    {
-        _launchButton.IsEnabled = true;
-        _installButton.IsEnabled = true;
-        _stopButton.IsEnabled = false;
-        _refreshButton.IsEnabled = true;
-    });
-
-    private void AppendLog(string line)
-    {
-        if (_logBox.Text.Length > 150_000) _logBox.Text = _logBox.Text[^100_000..];
-        _logBox.Text += line + Environment.NewLine;
-        _logBox.SelectionStart = _logBox.Text.Length;
-    }
-
-    private async Task RefreshVersionsAsync()
-    {
-        if (_disposed) return;
-        SaveSettings();
-        _refreshButton.IsEnabled = false;
-        _launchButton.IsEnabled = false;
-        _installButton.IsEnabled = false;
-        _progress.IsIndeterminate = true;
-        _statusText.Text = "正在读取 Mojang 版本列表…";
-        _progressText.Text = "";
-        _viewCts?.Cancel();
-        _viewCts?.Dispose();
-        _viewCts = new CancellationTokenSource();
-        var token = _viewCts.Token;
-        try
-        {
-            var versions = await _service.GetVersionsAsync(_gameDirBox.Text.Trim(), token);
-            token.ThrowIfCancellationRequested();
-            Ui(() =>
-            {
-                _versionBox.Items.Clear();
-                foreach (var v in versions)
-                    _versionBox.Items.Add(v.Installed ? "● " + v.Name : v.Name);
-                if (_versionBox.Items.Count > 0) _versionBox.SelectedIndex = 0;
-                _statusText.Text = versions.Count == 0
-                    ? "没有读到版本列表；检查网络后点「刷新版本」。"
-                    : $"已读取 {versions.Count} 个正式版本" +
-                      (versions.Any(x => x.Installed) ? "（带 ● 的是本机已有版本）" : "");
+                var name = await _service.TryRestoreMicrosoftAsync(ct);
+                ct.ThrowIfCancellationRequested();
+                UpdateAccount();
+                Note(name == null ? "未恢复登录，当前使用离线账号" : $"已登录：{name}");
             });
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
+    }
+
+    private static Color ColorOf(string hex)
+    {
+        uint n = Convert.ToUInt32(hex, 16);
+        return Color.FromArgb(hex.Length == 6 ? (byte)255 : (byte)(n >> 24), (byte)(n >> 16), (byte)(n >> 8), (byte)n);
+    }
+    private static SolidColorBrush Brush(string hex) => new(ColorOf(hex));
+    private static LinearGradientBrush Fade(string a, string b, bool vertical = false) => new()
+    {
+        StartPoint = new(0, 0), EndPoint = vertical ? new(0, 1) : new(1, 0),
+        GradientStops = { new GradientStop { Color = ColorOf(a) }, new GradientStop { Offset = 1, Color = ColorOf(b) } }
+    };
+    private static TextBlock Txt(string text, double size = 14, string hex = "F3F8FF", bool bold = false) => new()
+    {
+        Text = text, Foreground = Brush(hex), FontSize = size, FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
+        TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center
+    };
+    private static T Id<T>(T c, string id, string? name = null) where T : FrameworkElement
+    {
+        AutomationProperties.SetAutomationId(c, id);
+        if (name != null) AutomationProperties.SetName(c, name);
+        return c;
+    }
+    private static TextBlock One(TextBlock label)
+    {
+        label.TextWrapping = TextWrapping.NoWrap;
+        label.TextTrimming = TextTrimming.CharacterEllipsis;
+        return label;
+    }
+    private static FontIcon Icon(string glyph, double size = 16) => new() { Glyph = glyph, FontSize = size, FontFamily = new FontFamily("Segoe Fluent Icons") };
+    private static StackPanel Stack(double gap, params UIElement[] children)
+    {
+        var panel = new StackPanel { Spacing = gap };
+        foreach (var c in children) panel.Children.Add(c);
+        return panel;
+    }
+    private static StackPanel Row(double gap, params UIElement[] children)
+    {
+        var p = Stack(gap, children); p.Orientation = Orientation.Horizontal; p.VerticalAlignment = VerticalAlignment.Center; return p;
+    }
+    private static Grid Pair(FrameworkElement left, FrameworkElement right)
+    {
+        var g = new Grid { ColumnSpacing = 12, ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } } };
+        Grid.SetColumn(right, 1); g.Children.Add(left); g.Children.Add(right); return g;
+    }
+    private static Grid Split(params FrameworkElement[] parts)
+    {
+        var g = new Grid { ColumnSpacing = 14 };
+        foreach (var child in parts) { Grid.SetColumn(child, g.ColumnDefinitions.Count); g.ColumnDefinitions.Add(new ColumnDefinition()); g.Children.Add(child); }
+        return g;
+    }
+    private static Border Panel(UIElement child, double padding = 20) => new()
+    {
+        Background = Fade("182B43", "121F35"), BorderBrush = Brush("30445F"), BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(17), Padding = new Thickness(padding), Child = child
+    };
+    private static Button Btn(string text, Action click, bool primary = false, string? icon = null)
+    {
+        var normal = primary ? (Microsoft.UI.Xaml.Media.Brush)Fade("75E5F3", "75BBFF") : Brush("203550");
+        var button = new Button
         {
-            AppendLog("刷新版本失败：" + ex);
-            Ui(() => _statusText.Text = "刷新版本失败：" + ex.Message);
+            Content = icon == null ? text : Row(8, Icon(icon, 15), new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center }),
+            Foreground = Brush(primary ? "072039" : Ink), Background = normal, BorderBrush = Brush(primary ? "A2EEFF" : "37506C"),
+            CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 8, 14, 8), MinHeight = 37,
+            FontWeight = primary ? FontWeights.SemiBold : FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center
+        };
+        button.Resources["ButtonBackgroundPointerOver"] = Brush(primary ? "A4EBFF" : "304D70");
+        button.Resources["ButtonForegroundPointerOver"] = button.Foreground;
+        button.Resources["ButtonBackgroundPressed"] = Brush(primary ? "6AB9E5" : "183453");
+        button.Resources["ButtonForegroundPressed"] = button.Foreground;
+        AutomationProperties.SetName(button, text);
+        button.Click += (_, _) => click();
+        return button;
+    }
+    private static StackPanel Field(string title, Control control)
+    {
+        AutomationProperties.SetName(control, title);
+        return Stack(7, Txt(title, 13, Muted), control);
+    }
+    private static TextBox Entry(string hint = "") => new() { PlaceholderText = hint, MinHeight = 38, CornerRadius = new(8), HorizontalAlignment = HorizontalAlignment.Stretch };
+    private static ComboBox Choice(params string[] values)
+    {
+        var c = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0, MinHeight = 38, CornerRadius = new(8) };
+        foreach (var value in values) c.Items.Add(value);
+        if (values.Length > 0) c.SelectedIndex = 0;
+        return c;
+    }
+    private FrameworkElement BuildShell()
+    {
+        var root = new Grid { Background = Fade("0D1D33", "080F1D", true), ColumnDefinitions = { _rail, new ColumnDefinition() } };
+        var menu = Stack(7); menu.Padding = new Thickness(12, 21, 12, 16);
+        var mark = new Border { Background = Fade("83EDD7", "66B6FF", true), Width = 38, Height = 38, CornerRadius = new(12), Child = new FontIcon { Glyph = "\uE809", FontSize = 22, Foreground = Brush("091C35") } };
+        var name = Stack(0, Txt("璃鸢镜", 17, Ink, true), Txt("LYRA  /  MC", 10, Sky, true));
+        _wideOnly.Add(name);
+        var brand = Row(11, mark, name); brand.Margin = new Thickness(8, 0, 0, 26); menu.Children.Add(brand);
+        for (int i = 0; i < Sections.Length; i++)
+        {
+            var page = (PageId)i; var (title, glyph) = Sections[i];
+            if (i is 0 or 2 or 5)
+            {
+                var caption = Txt(i == 0 ? "游戏" : i == 2 ? "资源" : "系统", 11, "829AB9", true);
+                caption.Margin = new(14, i == 0 ? 0 : 17, 0, 3); _wideOnly.Add(caption); menu.Children.Add(caption);
+            }
+            var nav = Id(Btn(title, () => Navigate(page)), "Nav" + page, title);
+            var label = new TextBlock { Text = title, FontSize = 14 }; _wideOnly.Add(label);
+            nav.Content = Row(13, Icon(glyph, 17), label);
+            nav.Padding = new Thickness(14, 11, 6, 11); nav.HorizontalAlignment = HorizontalAlignment.Stretch;
+            nav.HorizontalContentAlignment = HorizontalAlignment.Left;
+            ToolTipService.SetToolTip(nav, title); _nav.Add(nav); menu.Children.Add(nav);
         }
+        var rail = new Border { Background = Fade("112239", "0D182C", true), BorderThickness = new Thickness(0, 0, 1, 0), BorderBrush = Brush("273C57"), Child = new ScrollViewer { Content = menu, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } };
+        root.Children.Add(rail);
+        var body = new Grid { RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition(), new RowDefinition { Height = GridLength.Auto } } };
+        Grid.SetColumn(body, 1); root.Children.Add(body);
+        var account = Id(Btn("账号与启动设置", () => Navigate(PageId.Settings)), "Account");
+        _user.MaxWidth = 135; account.Content = Row(10, Icon("\uE77B", 18), Stack(0, One(_user), _identity));
+        account.Padding = new(12, 6, 12, 6); account.Background = Brush("12263F");
+        _targetButton = Id(Btn("切换实例", () => Navigate(PageId.Instances)), "ActiveInstance");
+        _badge.MaxWidth = 185; _targetButton.Content = Row(8, Icon("\uE8B7"), One(_badge), Icon("\uE76C", 11));
+        var header = Pair(One(_heading), Row(12, _targetButton, account));
+        header.Margin = new(26, 16, 26, 16); body.Children.Add(header);
+        FrameworkElement[] pages = [ BuildHome(), BuildInstances(), BuildDiscoverPage(), BuildContentPage(), BuildImport(), BuildSettings(), BuildLogs() ];
+        foreach (var page in pages) _pages.Children.Add(new ContentControl { Content = page, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed, IsTabStop = false });
+        _scroll.Content = _pages; Grid.SetRow(_scroll, 1); body.Children.Add(_scroll);
+        _cancel = Id(Btn("取消任务", StopOrCancel), "CancelOrStop");
+        _cancel.Foreground = Brush("FFBFBA"); _cancel.Visibility = Visibility.Collapsed;
+        var logs = Id(Btn("日志", () => Navigate(PageId.Logs), false, "\uE9D5"), "ShowLog");
+        _status.MaxLines = 2; _status.TextTrimming = TextTrimming.CharacterEllipsis;
+        _detail.Visibility = Visibility.Collapsed;
+        _indicator.Margin = new(0, 0, 10, 0);
+        var area = Pair(Stack(3, Id(_status, "LauncherStatus"), One(_detail)), Row(8, _cancel, logs));
+        var line = new Grid { ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition() } };
+        Grid.SetColumn(area, 1); line.Children.Add(_indicator); line.Children.Add(area);
+        var footer = new Border { Child = Stack(5, _bar, line), Background = Brush("101E31"), BorderBrush = Brush("273C57"), BorderThickness = new(0, 1, 0, 0), Padding = new(22, 10, 20, 10) };
+        Grid.SetRow(footer, 2); body.Children.Add(footer);
+        return root;
+    }
+    private void LayoutFor(double width, double height)
+    {
+        bool small = width < 970;
+        _rail.Width = new GridLength(small ? 78 : 196);
+        foreach (var item in _wideOnly) item.Visibility = small ? Visibility.Collapsed : Visibility.Visible;
+        _targetButton.Visibility = width < 650 ? Visibility.Collapsed : Visibility.Visible;
+        _pages.Margin = new Thickness(small ? 14 : 26, 0, small ? 14 : 26, 24);
+        _console.Height = Math.Max(340, height - 250);
+        LayoutHome(width, height);
+    }
+    private void Navigate(PageId page)
+    {
+        _page = page;
+        _heading.Text = Sections[(int)page].title;
+        for (int i = 0; i < _nav.Count; i++)
+        {
+            bool selected = i == (int)page;
+            _pages.Children[i].Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+            _nav[i].Background = selected ? Fade("214D6D", "203655") : Brush("00000000");
+            _nav[i].BorderBrush = Brush(selected ? "397292" : "00000000");
+            _nav[i].Foreground = Brush(selected ? Sky : "B0C2DC");
+        }
+        _scroll.ChangeView(null, 0, null, true);
+        if (page == PageId.Content) RefreshContent();
+        if (page == PageId.Logs) Flush(_flush, EventArgs.Empty);
+        UpdateActions();
+    }
+    private FrameworkElement BuildLogs()
+    {
+        var clear = Btn("清空显示", () => { _lines.Clear(); _console.Text = ""; });
+        return Panel(Stack(15, Pair(Txt("本次会话", 17, Ink, true), clear), Id(_console, "Console")));
+    }
+    private void Ui(Action run)
+    {
+        if (_disposed) return;
+        if (_ui.HasThreadAccess) run(); else _ui.TryEnqueue(() => { if (!_disposed) run(); });
+    }
+    private void Append(string line)
+    {
+        if (_disposed) return;
+        _lines.Enqueue(line.Length > 6000 ? line[..6000] : line);
+        while (_lines.Count > 1200) _lines.TryDequeue(out _);
+    }
+    private void Flush(DispatcherQueueTimer timer, object args)
+    {
+        if (_disposed || _page != PageId.Logs || _lines.IsEmpty) return;
+        var lines = new System.Text.StringBuilder(_console.Text);
+        while (_lines.TryDequeue(out string? line)) lines.AppendLine(line);
+        _console.Text = lines.Length > 120000 ? lines.ToString(lines.Length - 100000, 100000) : lines.ToString();
+        _console.SelectionStart = _console.Text.Length;
+    }
+    private void Note(string message, bool error = false)
+    {
+        if (_disposed) return;
+        _status.Text = message; _status.Foreground = Brush(error ? "FFACA8" : Ink);
+        _indicator.Foreground = Brush(error ? "FF948D" : _operation != null ? Sky : Mint);
+        ToolTipService.SetToolTip(_status, message);
+        Append($"[{DateTime.Now:HH:mm:ss}] {message}");
+    }
+    private void OnStatus(string message) => Ui(() => Note(message));
+    private void OnProgress(double value, string text) => Ui(() =>
+    {
+        if (_operation == null) return;
+        _bar.IsIndeterminate = false;
+        _bar.Value = double.IsFinite(value) ? Math.Clamp(value * 100, 0, 100) : 0;
+        _detail.Text = $"{_bar.Value:0}%    {text}"; _detail.Visibility = Visibility.Visible;
+    });
+    private void OnExit(int? code) => Ui(() => { _running = false; UpdateActions(); });
+    private void UpdateActions()
+    {
+        if (_disposed) return;
+        bool working = _operation != null;
+        _cancel.Visibility = Busy ? Visibility.Visible : Visibility.Collapsed;
+        _cancel.Content = working ? "取消任务" : "结束游戏";
+        AutomationProperties.SetName(_cancel, (string)_cancel.Content);
+        _cancel.IsEnabled = _operation?.IsCancellationRequested != true;
+        for (int i = 0; i < _pages.Children.Count; i++)
+            ((Control)_pages.Children[i]).IsEnabled = !Busy || i == (int)PageId.Logs;
+        _bar.Visibility = working ? Visibility.Visible : Visibility.Collapsed;
+        _launch.IsEnabled = !Busy;
+        _install.IsEnabled = !Busy && _active == null;
+    }
+    private async Task Work(string caption, Func<CancellationToken, Task> job)
+    {
+        if (Busy || _disposed) return;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _operation = cts;
+        _bar.IsIndeterminate = true; _bar.Value = 0;
+        Note(caption); UpdateActions();
+        try
+        {
+            await job(cts.Token);
+            if (!_disposed && _status.Text == caption) Note(cts.IsCancellationRequested ? "任务已取消" : "准备就绪");
+        }
+        catch (OperationCanceledException) { Note(cts.IsCancellationRequested ? "已取消任务" : "请求超时，请重试。", true); }
+        catch (Exception ex) { Note(ex.Message, true); }
         finally
         {
-            Ui(() =>
+            _operation = null;
+            if (!_disposed)
             {
-                _refreshButton.IsEnabled = true;
-                _launchButton.IsEnabled = _versionBox.Items.Count > 0;
-                _installButton.IsEnabled = _versionBox.Items.Count > 0;
-                _progress.IsIndeterminate = false;
-            });
-        }
-    }
-
-    private async Task InstallAsync(bool launch)
-    {
-        if (_disposed) return;
-        SaveSettings();
-        string versionText = _versionBox.SelectedItem?.ToString() ?? "";
-        string version = versionText.TrimStart('●', ' ');
-        if (string.IsNullOrWhiteSpace(version))
-        {
-            _statusText.Text = "先选择版本。";
-            return;
-        }
-        if (!int.TryParse(_memoryBox.Text.Trim(), out int memory) || memory < 512)
-        {
-            _statusText.Text = "内存请填写不小于 512 的整数（MB）。";
-            return;
-        }
-        _viewCts?.Cancel();
-        _viewCts?.Dispose();
-        _viewCts = new CancellationTokenSource();
-        _refreshButton.IsEnabled = false;
-        _launchButton.IsEnabled = false;
-        _installButton.IsEnabled = false;
-        _stopButton.IsEnabled = true;
-        _progress.IsIndeterminate = false;
-        _progress.Value = 0;
-        _progressText.Text = "";
-        try
-        {
-            await _service.InstallAndLaunchAsync(_gameDirBox.Text.Trim(), version,
-                _usernameBox.Text.Trim(), memory, _viewCts.Token,
-                (MinecraftLoaderKind)Math.Clamp(_loaderBox.SelectedIndex, 0, 4), launch);
-            Ui(() =>
-            {
-                _launchButton.IsEnabled = true;
-                _installButton.IsEnabled = true;
-                _refreshButton.IsEnabled = true;
-                _stopButton.IsEnabled = launch;
-            });
-        }
-        catch (OperationCanceledException)
-        {
-            AppendLog("安装已取消。");
-            Ui(() => _statusText.Text = "安装已取消。");
-        }
-        catch (Exception ex)
-        {
-            AppendLog("启动失败：" + ex);
-            Ui(() =>
-            {
-                _statusText.Text = "启动失败：" + ex.Message;
-                _launchButton.IsEnabled = true;
-                _installButton.IsEnabled = true;
-                _refreshButton.IsEnabled = true;
-                _stopButton.IsEnabled = false;
-            });
-        }
-    }
-
-    private async Task TryRestoreMicrosoftAsync()
-    {
-        try
-        {
-            string? name = await _service.TryRestoreMicrosoftAsync(CancellationToken.None);
-            if (name != null)
-            {
-                Ui(() =>
-                {
-                    _accountText.Text = "当前账号：微软账号 " + name;
-                    _logoutButton.IsEnabled = true;
-                });
+                _running = _service.IsGameRunning;
+                if (_indicator.Foreground is SolidColorBrush light && light.Color == ColorOf(Sky)) _indicator.Foreground = Brush(Mint);
+                _bar.IsIndeterminate = false; _detail.Visibility = Visibility.Collapsed; UpdateActions();
             }
         }
-        catch { }
     }
-
-    private async Task LoginMicrosoftAsync()
+    private async void StopOrCancel()
     {
-        if (_disposed) return;
-        _loginButton.IsEnabled = false;
-        _statusText.Text = "正在打开微软登录窗口…";
-        if (_viewCts == null || _viewCts.IsCancellationRequested)
+        if (_operation is { } op)
         {
-            _viewCts?.Dispose();
-            _viewCts = new CancellationTokenSource();
+            _cancel.IsEnabled = false; Note("正在取消，等待当前步骤结束…"); op.Cancel(); _service.CancelInstall(); return;
         }
         try
         {
-            string name = await _service.LoginMicrosoftAsync(_viewCts.Token);
-            Ui(() =>
-            {
-                _accountText.Text = "当前账号：微软账号 " + name;
-                _logoutButton.IsEnabled = true;
-                _statusText.Text = "微软账号已登录：" + name;
-            });
+            if (_running && await Confirm("结束游戏？", "强制关闭可能丢失未保存的进度。建议先在游戏中保存并退出。", "结束游戏")) _service.StopGame();
         }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            AppendLog("微软登录失败：" + ex);
-            Ui(() => _statusText.Text = "微软登录失败：" + ex.Message);
-        }
-        finally { Ui(() => _loginButton.IsEnabled = true); }
+        catch (Exception ex) { Note(ex.Message, true); }
     }
-
-    private async Task LogoutMicrosoftAsync()
+    private async Task<bool> Confirm(string title, string body, string yes)
     {
-        _logoutButton.IsEnabled = false;
-        try { await _service.SignOutMicrosoftAsync(); } catch { }
-        Ui(() =>
-        {
-            _accountText.Text = "当前账号：离线模式";
-            _logoutButton.IsEnabled = false;
-            _statusText.Text = "已退出微软账号。";
-        });
+        var dialog = new ContentDialog { XamlRoot = XamlRoot, RequestedTheme = ElementTheme.Dark, Title = title, Content = Txt(body), PrimaryButtonText = yes, CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary && !_disposed;
     }
-
-    private void StopOrCancel()
-    {
-        _viewCts?.Cancel();
-        _service.CancelInstall();
-        _service.StopGame();
-        Ui(() =>
-        {
-            _stopButton.IsEnabled = false;
-            _launchButton.IsEnabled = true;
-            _installButton.IsEnabled = true;
-            _refreshButton.IsEnabled = true;
-        });
-    }
-
     public void Dispose()
     {
         if (_disposed) return;
-        _disposed = true;
-        try { _viewCts?.Cancel(); } catch { }
-        _viewCts?.Dispose();
-        _service.StatusChanged -= OnStatus;
-        _service.ProgressChanged -= OnProgress;
-        _service.LogReceived -= OnLog;
-        _service.GameExited -= OnGameExited;
-        _service.Dispose();
-    }
-
-    private sealed class LauncherSettings
-    {
-        public string? GameDirectory { get; set; }
-        public string? Username { get; set; }
-        public int MemoryMb { get; set; } = 2048;
-        public int LoaderIndex { get; set; }
+        _disposed = true; ++_contentRevision; ++_discoverRevision;
+        _flush.Stop(); _flush.Tick -= Flush;
+        _service.StatusChanged -= OnStatus; _service.ProgressChanged -= OnProgress;
+        _service.LogReceived -= Append; _service.GameExited -= OnExit;
+        _lifetime.Cancel(); _lifetime.Dispose(); _service.Dispose();
     }
 }

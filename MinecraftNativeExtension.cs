@@ -6,7 +6,7 @@ public sealed class MinecraftNativeExtension : INativeExtension
 {
     public string Id => "minecraft";
     public string DisplayName => "Minecraft 启动器";
-    public string Version => "0.4.1";
+    public string Version => "0.5.0";
 
     public object? CreateView(NativeExtensionContext context)
     {

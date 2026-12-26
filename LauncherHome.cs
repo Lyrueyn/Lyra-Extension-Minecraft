@@ -1,0 +1,277 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using static LyraMinecraft.LauncherStorage;
+
+namespace LyraMinecraft;
+
+internal sealed partial class MinecraftLauncherView
+{
+    private readonly ComboBox _versions = Choice(), _loaders = Choice("原版", "Fabric", "Quilt", "Forge", "NeoForge"), _builds = Choice("自动选择"), _targets = Choice();
+    private readonly TextBox _newName = Entry("例如：星河生存");
+    private readonly TextBlock _heroInfo = Txt("", 15, "D1EAFE"), _versionInfo = Txt("", 12, Muted), _profileHint = Txt("", 13, Muted);
+    private readonly StackPanel _instanceList = Stack(10);
+    private readonly Grid _hero = new() { CornerRadius = new(21), Background = Fade("101F38", "285D86") };
+    private readonly TextBlock _heroTitle = Txt("Minecraft", 44, Ink, true);
+    private Grid _homeColumns = null!;
+    private FrameworkElement _versionPanel = null!, _loaderLine = null!;
+    private TextBlock _creation = null!;
+    private Button _launch = null!, _install = null!, _refresh = null!;
+    private IReadOnlyList<MinecraftInstanceInfo> _instances = [];
+    private IReadOnlyList<string> _versionNames = [];
+    private MinecraftInstanceInfo? _active;
+    private int _versionRequest;
+    private string? _customBase;
+    private string ActiveName => _active?.Name ?? "共享目录";
+    private string TargetDirectory() => _active?.Directory ?? _prefs.GameDirectory;
+    private MinecraftLoaderKind LoaderKind => _active != null && Enum.TryParse<MinecraftLoaderKind>(_active.Loader, true, out var type) ? type : (MinecraftLoaderKind)Math.Max(0, _loaders.SelectedIndex);
+    private string GameVersion => _customBase ?? _active?.Version ?? _prefs.Version;
+    private static string LoaderText(MinecraftLoaderKind kind) => kind == MinecraftLoaderKind.Vanilla ? "原版" : kind.ToString();
+    private static string LoaderText(string kind) => kind == "Vanilla" ? "原版" : kind;
+    private string? SelectedBuild => _builds.SelectedIndex > 0 ? _builds.SelectedItem?.ToString()?.Split(' ')[0] : null;
+
+    private FrameworkElement BuildHome()
+    {
+        if (File.Exists(_art)) _hero.Background = new ImageBrush { ImageSource = new BitmapImage(new Uri(_art)), Stretch = Stretch.UniformToFill, AlignmentX = AlignmentX.Center };
+        _hero.Children.Add(new Border { Background = Fade("95081226", "00081226"), IsHitTestVisible = false });
+        var edition = Txt("J A V A    E D I T I O N", 12, Sky, true);
+        var eyebrow = Row(10, new Border { Width = 24, Height = 2, Background = Brush(Sky) }, edition);
+        _launch = Id(Btn("启动游戏", () => Launch(true), true, "\uE768"), "LaunchGame");
+        _launch.Padding = new Thickness(26, 13, 26, 13); _launch.FontSize = 16;
+        _install = Id(Btn("仅安装", () => Launch(false), false, "\uE896"), "InstallOnly");
+        _install.MinHeight = 48; _install.Background = Brush("C9213954");
+        _heroInfo.MaxLines = 2; _heroInfo.TextTrimming = TextTrimming.CharacterEllipsis;
+        var actions = Row(12, _launch, _install); actions.Margin = new(0, 15, 0, 0);
+        var caption = Stack(6, eyebrow, _heroTitle, _heroInfo, actions);
+        caption.HorizontalAlignment = HorizontalAlignment.Left; caption.VerticalAlignment = VerticalAlignment.Center;
+        caption.Margin = new Thickness(30, 18, 30, 18); _hero.Children.Add(caption);
+        _hero.SizeChanged += (_, e) => { _heroInfo.MaxWidth = Math.Max(240, e.NewSize.Width * .54); _hero.Height = Math.Clamp(e.NewSize.Width * .335, 248, 418); };
+        _targets.SelectionChanged += (_, _) =>
+        {
+            if (_sync || _targets.SelectedIndex < 0) return;
+            SelectTarget(_instances.ElementAtOrDefault(_targets.SelectedIndex - 1));
+            Persist();
+        };
+        _versions.PlaceholderText = "读取版本中…";
+        _versions.SelectionChanged += (_, _) =>
+        {
+            if (_sync || _versions.SelectedIndex < 0) return;
+            _prefs.Version = _versionNames[_versions.SelectedIndex];
+            ResetBuilds(); UpdateTarget(); Persist();
+        };
+        _loaders.SelectedIndex = Math.Clamp(_prefs.LoaderIndex, 0, 4);
+        if (!string.IsNullOrEmpty(_prefs.LoaderVersion) && _loaders.SelectedIndex > 0)
+        {
+            _builds.Items.Add(_prefs.LoaderVersion); _builds.SelectedIndex = 1;
+        }
+        _loaders.SelectionChanged += (_, _) =>
+        {
+            if (_sync) return;
+            _prefs.LoaderIndex = _loaders.SelectedIndex; ResetBuilds(); UpdateTarget(); Persist();
+        };
+        _builds.SelectionChanged += (_, _) => { if (!_sync && _builds.SelectedIndex >= 0) { _prefs.LoaderVersion = SelectedBuild; Persist(); } };
+        _refresh = Id(Btn("刷新版本", () => _ = RefreshVersions(true), false, "\uE72C"), "RefreshVersions");
+        _loaderLine = Pair(Field("加载器版本", Id(_builds, "LoaderVersion")), Btn("查询版本", QueryLoader, false, "\uE721"));
+        _versionPanel = Stack(12, Split(Field("游戏版本", Id(_versions, "GameVersion")), Field("模组加载器", Id(_loaders, "Loader"))), _loaderLine, _versionInfo);
+        var config = Panel(Stack(15, Pair(Txt("游戏配置", 18, Ink, true), _refresh),
+            Field("当前实例", Id(_targets, "Target")), _profileHint, _versionPanel));
+        var shortcuts = Panel(Stack(12, Txt("快捷操作", 18, Ink, true),
+            Shortcut("新建独立实例", "隔离存档、模组和配置", "\uE710", "7BE3C0", () => Navigate(PageId.Instances)),
+            Shortcut("导入整合包", "本地文件、链接或项目", "\uE8B7", "B7AEFF", () => Navigate(PageId.Packs)),
+            Shortcut("发现资源", "从 Modrinth 获取内容", "\uE721", Sky, () => Navigate(PageId.Discover))));
+        _homeColumns = Split(config, shortcuts);
+        _homeColumns.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _homeColumns.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _homeColumns.RowSpacing = 14;
+        return Stack(18, _hero, _homeColumns);
+    }
+    private static Button Shortcut(string text, string detail, string glyph, string color, Action action)
+    {
+        var b = Btn(text, action); b.Padding = new(12, 11, 12, 11); b.Background = Brush("751F344E");
+        b.HorizontalContentAlignment = b.HorizontalAlignment = HorizontalAlignment.Stretch;
+        var icon = Icon(glyph, 18); icon.Foreground = Brush(color);
+        var tile = new Border { Width = 36, Height = 36, Background = Brush("19" + color), CornerRadius = new(10), Child = icon };
+        b.Content = Pair(Row(12, tile, Stack(2, Txt(text, 14, Ink, true), Txt(detail, 12, Muted))), Icon("\uE76C", 12));
+        return b;
+    }
+    private void LayoutHome(double width, double height)
+    {
+        bool vertical = width < 820;
+        _homeColumns.ColumnDefinitions[0].Width = new GridLength(1.47, GridUnitType.Star);
+        _homeColumns.ColumnDefinitions[1].Width = vertical ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        var secondary = (FrameworkElement)_homeColumns.Children[1];
+        Grid.SetRow(secondary, vertical ? 1 : 0); Grid.SetColumn(secondary, vertical ? 0 : 1);
+        Grid.SetColumnSpan((FrameworkElement)_homeColumns.Children[0], vertical ? 2 : 1);
+        _heroTitle.FontSize = vertical ? 35 : width > 1520 ? 56 : 46;
+    }
+    private void ReloadLocal(string? selected)
+    {
+        try
+        {
+            var root = _prefs.GameDirectory;
+            _instances = MinecraftLauncherService.GetInstances(root).Where(x =>
+                string.Equals(x.Directory, MinecraftLauncherService.GetInstanceDirectory(root, x.Name), StringComparison.OrdinalIgnoreCase)
+                && !new DirectoryInfo(x.Directory).Attributes.HasFlag(FileAttributes.ReparsePoint)).ToList();
+            var local = Path.Combine(root, "versions");
+            var installed = Directory.Exists(local) ? Directory.EnumerateDirectories(local)
+                .Select(p => Path.GetFileName(p)).Where(n => File.Exists(Path.Combine(local, n, n + ".json")))
+                .Select(v => new MinecraftVersionInfo(v, "local", default, true)).ToList() : [];
+            PopulateVersions(installed);
+            _sync = true; _targets.Items.Clear(); _targets.Items.Add("共享目录");
+            foreach (var item in _instances) _targets.Items.Add(item.Name);
+            _sync = false;
+            SelectTarget(_instances.FirstOrDefault(x => x.Name == selected));
+        }
+        catch (Exception ex)
+        {
+            _sync = true;
+            _instances = []; _targets.Items.Clear(); _targets.Items.Add("共享目录");
+            PopulateVersions([]); SelectTarget(null);
+            Note("读取本地游戏失败：" + ex.Message, true);
+        }
+    }
+    private async Task RefreshVersions(bool manual)
+    {
+        if (_disposed) return;
+        int request = ++_versionRequest;
+        var root = _prefs.GameDirectory;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        cts.CancelAfter(TimeSpan.FromSeconds(35));
+        _refresh.IsEnabled = false; _versionInfo.Text = "正在同步正式版本…";
+        try
+        {
+            var entries = await Task.Run(() => _service.GetVersionsAsync(root, cts.Token), cts.Token);
+            if (_disposed || request != _versionRequest) return;
+            string prior = _prefs.Version;
+            PopulateVersions(entries);
+            if (prior != _prefs.Version) UpdateTarget();
+            if (manual) Note(_versionInfo.Text);
+        }
+        catch (Exception ex)
+        {
+            if (_disposed || request != _versionRequest) return;
+            _versionInfo.Text = "无法获取在线版本，已保留本机列表。可点击刷新重试。";
+            _versions.PlaceholderText = "暂无版本";
+            if (manual) Note(ex.Message, true); else Append(_versionInfo.Text + ex.Message);
+        }
+        finally { if (!_disposed && request == _versionRequest) _refresh.IsEnabled = true; }
+    }
+    private void PopulateVersions(IReadOnlyList<MinecraftVersionInfo> list)
+    {
+        var names = list.Select(x => x.Name).Distinct().ToList();
+        if (!string.IsNullOrEmpty(_prefs.Version) && !names.Contains(_prefs.Version)) names.Insert(0, _prefs.Version);
+        var installed = list.Where(x => x.Installed).Select(x => x.Name).ToHashSet();
+        _sync = true;
+        _versionNames = names;
+        _versions.ItemsSource = names.Select(n => installed.Contains(n) ? n + "   ·   本地" : n).ToList();
+        if (names.Count > 0)
+        {
+            _versions.SelectedIndex = Math.Max(0, names.IndexOf(_prefs.Version));
+            _prefs.Version = names[_versions.SelectedIndex];
+        }
+        _sync = false;
+        _versionInfo.Text = $"{names.Count} 个版本   ·   本地 {installed.Count} 个   ·   启动时自动补齐缺失文件";
+    }
+    private void SelectTarget(MinecraftInstanceInfo? item)
+    {
+        _sync = true;
+        _active = item;
+        _prefs.Instance = item?.Name;
+        _targets.SelectedIndex = item == null ? 0 : _instances.ToList().IndexOf(item) + 1;
+        _sync = false;
+        UpdateTarget(); RenderInstances();
+    }
+    private void UpdateTarget()
+    {
+        _customBase = BaseVersion(_prefs.GameDirectory, _active?.Version ?? _prefs.Version);
+        _badge.Text = ActiveName;
+        _heroInfo.Text = $"{ActiveName}   /   {(GameVersion.Length == 0 ? "选择版本" : GameVersion)}   /   {LoaderText(LoaderKind)}";
+        _profileHint.Text = _active == null ? "" : $"已绑定 {_active.Version}。如需更换版本，请切换至共享目录或新建实例。";
+        _profileHint.Visibility = _active == null ? Visibility.Collapsed : Visibility.Visible;
+        _versionPanel.Visibility = _refresh.Visibility = _install.Visibility = _active == null ? Visibility.Visible : Visibility.Collapsed;
+        _loaderLine.Visibility = _loaders.SelectedIndex > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _creation.Text = $"新实例使用共享配置：{(_prefs.Version.Length == 0 ? "尚未选择版本" : _prefs.Version)}  ·  {LoaderText((MinecraftLoaderKind)_prefs.LoaderIndex)}";
+        ResetDiscovery(); UpdateActions();
+        if (_page == PageId.Content) RefreshContent();
+    }
+    private void ResetBuilds()
+    {
+        _prefs.LoaderVersion = null; _builds.Items.Clear(); _builds.Items.Add("自动选择"); _builds.SelectedIndex = 0;
+    }
+    private async void QueryLoader() => await Work("正在查询加载器版本…", async ct =>
+    {
+        var type = LoaderKind; var version = _prefs.Version;
+        if (version.Length == 0) throw new InvalidOperationException("请选择游戏版本。");
+        var list = await _service.GetLoaderVersionsAsync(type, version, ct);
+        ct.ThrowIfCancellationRequested();
+        if (_disposed || LoaderKind != type || _prefs.Version != version) return;
+        var previous = SelectedBuild; _sync = true;
+        ResetBuilds();
+        foreach (var item in list)
+        {
+            _builds.Items.Add(item.Version + "   ·   " + (item.Channel == "stable" ? "稳定版" : item.Channel));
+            if (item.Version == previous) _builds.SelectedIndex = _builds.Items.Count - 1;
+        }
+        _sync = false; _prefs.LoaderVersion = SelectedBuild; Persist();
+        Note(list.Count == 0 ? "没有匹配的加载器版本" : $"找到 {list.Count} 个 {type} 版本，可在下拉框中指定。");
+    });
+    private FrameworkElement BuildInstances()
+    {
+        _creation = Txt("", 13, Muted);
+        return Stack(14, Panel(Stack(14, Pair(Txt("新建独立实例", 18, Ink, true), Btn("配置版本", () => Activate(null))), _creation,
+            Pair(Id(_newName, "NewName", "实例名称"), Btn("创建并安装", () => Launch(false, _newName.Text.Trim()), true, "\uE710")),
+            Txt("存档、模组与配置相互独立。游戏资源和运行环境在实例间共享。", 12, Muted))),
+            Pair(Txt("我的实例", 18, Ink, true), Btn("重新扫描", () => { ReloadLocal(_prefs.Instance); _ = RefreshVersions(false); }, false, "\uE72C")), _instanceList);
+    }
+    private void Activate(MinecraftInstanceInfo? item)
+    {
+        if (Busy) return;
+        SelectTarget(item); Persist(); Navigate(PageId.Home);
+    }
+    private void RenderInstances()
+    {
+        _instanceList.Children.Clear();
+        _instanceList.Children.Add(Panel(Pair(Stack(4, Txt("共享目录", 16, Sky, true), Txt(_prefs.GameDirectory, 12, Muted)), Btn("使用共享目录", () => Activate(null))), 16));
+        foreach (var instance in _instances)
+        {
+            var select = Btn(instance == _active ? "当前实例" : "选用", () => Activate(instance), instance == _active);
+            var delete = Btn("删除", async () => await Work("正在检查实例…", async ct =>
+            {
+                if (!await Confirm("永久删除实例？", $"将删除「{instance.Name}」及其中的存档、模组和配置。此操作不能撤销。\n\n{instance.Directory}", "永久删除")) return;
+                ct.ThrowIfCancellationRequested();
+                if (!File.Exists(Path.Combine(instance.Directory, "instance.json")) || new DirectoryInfo(instance.Directory).Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException("目录已变化，请重新扫描。");
+                if (!await Task.Run(() => MinecraftLauncherService.DeleteInstance(_prefs.GameDirectory, instance.Name), ct)) throw new IOException("删除失败，请检查占用或权限。 ");
+                if (_disposed) return;
+                ReloadLocal(_prefs.Instance); Persist(); _ = RefreshVersions(false); Note($"已删除实例：{instance.Name}");
+            }));
+            delete.Foreground = Brush("FFACA8");
+            var meta = $"{instance.Version}  ·  {LoaderText(instance.Loader)} {instance.LoaderVersion}";
+            var info = Stack(4, Txt(instance.Name, 16, Ink, true), Txt(meta, 13, Muted));
+            ToolTipService.SetToolTip(info, instance.Directory);
+            _instanceList.Children.Add(Panel(Pair(info, Row(8, select, delete)), 16));
+        }
+    }
+    private async void Launch(bool start, string? create = null) => await Work(start ? "准备启动…" : "正在准备安装…", async ct =>
+    {
+        string root = _prefs.GameDirectory;
+        var instance = create == null ? _active : null;
+        if (create != null) CheckNewName(root, create);
+        var name = _service.MicrosoftAccountName ?? _prefs.Username;
+        string version = instance?.Version ?? _prefs.Version;
+        if (version.Length == 0) throw new InvalidOperationException("请先在共享目录中刷新并选择版本。 ");
+        if (Path.GetFileName(version) != version || version is "." or "..") throw new InvalidDataException("版本标识无效。");
+        var loader = (MinecraftLoaderKind)_prefs.LoaderIndex;
+        if (instance == null && loader != MinecraftLoaderKind.Vanilla && BaseVersion(root, version) is { } baseId && version != baseId)
+            throw new InvalidOperationException("这是已安装的自定义版本。直接运行请选择“原版”，另装加载器请先选择基础版本 " + baseId + "。");
+        var build = SelectedBuild;
+        Persist();
+        var installed = await Task.Run(() => instance != null
+            ? _service.LaunchInstanceAsync(root, instance.Name, name, _prefs.MemoryMb, ct, _prefs.Options)
+            : _service.InstallAndLaunchAsync(root, version, name, _prefs.MemoryMb, ct, loader, start, create, build, _prefs.Options), ct);
+        if (_disposed) return;
+        if (create != null) { _newName.Text = ""; ReloadLocal(create); Persist(); Navigate(PageId.Home); }
+        if (!start) Note("安装完成：" + installed);
+        _ = RefreshVersions(false);
+    });
+}

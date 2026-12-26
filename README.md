@@ -46,7 +46,10 @@ dist/lyra-ext-minecraft.zip
 - `MinecraftContentMetadataService.cs`：读取 Fabric / Quilt / Forge / NeoForge 模组与资源包/光影包内部元数据
 - `ModrinthService.cs`：Modrinth 搜索、版本筛选、主文件下载、SHA-512 校验、必需依赖递归安装
 - `MinecraftModpackService.cs`：`.mrpack` 解析、加载器解析、文件下载、overrides / client-overrides 解压
-- `MinecraftLauncherView.cs`：临时验证界面，只用了原生 WinUI 控件；正式界面可以整体替换
+- `MinecraftLauncherView.cs`：原生窗口界面、导航、进度、取消和日志
+- `LauncherHome.cs`：启动、版本、加载器与实例；`LauncherContent.cs`：资源发现与本地内容
+- `LauncherSettings.cs`、`LauncherStorage.cs`：账号、启动选项、整合包导入与配置兼容
+- `Assets/Valley.png`：本地原创插图，制作脚本为 `tools/valley.py`，插件运行不依赖 Python
 - `extension.json`：原生扩展清单，放到主程序 `extensions-native/minecraft/` 下
 
 启动核心采用 CmlLib.Core 4.1.0，已覆盖：
@@ -72,15 +75,17 @@ dist/lyra-ext-minecraft.zip
 - 本地内容元数据：模组名称、版本、作者、加载器；资源包/光影包描述与 pack_format
 - 启动已有实例时保留原加载器和创建时间，不再把实例元数据覆盖成 Vanilla
 
-## 当前先做到什么
+## 0.5.0 使用说明
 
-第一版是**核心验证版**：
+打开「MC」后，从「启动游戏」选择共享目录、游戏版本和加载器，按需查询具体加载器版本。可以只安装，不会自动启动游戏。要分开管理不同整合包的存档和模组，在「实例管理」里创建实例，或在「导入整合包」里选择本地文件、下载链接或 Modrinth 项目。返回首页选用实例后，资源发现、本地内容和启动都指向同一目录。
+
+「启动设置」可保存离线账号名、最大内存、分辨率、全屏、Java 路径和自动加入服务器信息。额外虚拟机参数每行一个。账号通过原有微软登录组件处理。右下角可随时查看本次运行日志。新版沿用旧设置及游戏目录；安装扩展时请完全退出璃鸢镜，先将旧插件目录备份到 extensions-native 之外，不要移动 data/native/minecraft。
+
+### 之前的核心验证记录
 
 - 支持离线账号、微软账号入口、原版安装、Java 自动获取、启动、日志
 - 支持 Fabric / Forge / NeoForge 安装；Quilt 已有代码但测试时 Quilt API 的 TLS 握手失败，需要在网络正常时再验一次
 - 整合包导入核心已接入；CurseForge 下载暂未接入
-- 界面是临时的原生 WinUI 表单，后续由正式 UI 替换
-- Modrinth 搜索/下载和本地内容管理目前只有核心服务，临时界面还没加按钮；正式 UI 可以直接调用
 
 已做的无界面验证：
 

@@ -215,13 +215,15 @@ public sealed class MinecraftLauncherService
                 .Select(a => new MArgument(a.Trim()))
                 .ToList();
         Process process = await launcher.BuildProcessAsync(targetVersion, option, token);
+        token.ThrowIfCancellationRequested();
         AttachGameProcess(process);
         string accountLabel = _microsoftSession != null ? "微软账号：" + _microsoftSession.Username : "离线账号：" + username.Trim();
         StatusChanged?.Invoke("正在启动 Minecraft " + targetVersion + "（" + accountLabel + "）…");
-        process.Start();
+        try { process.Start(); }
+        catch { _gameProcess = null; process.Dispose(); throw; }
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
-        StatusChanged?.Invoke("Minecraft " + targetVersion + " 已启动；日志会显示在下方。");
+        StatusChanged?.Invoke("Minecraft " + targetVersion + " 已启动，可在「运行日志」查看输出。");
         return targetVersion;
     }
 
