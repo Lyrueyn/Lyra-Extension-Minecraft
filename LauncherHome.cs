@@ -9,7 +9,9 @@ internal sealed partial class MinecraftLauncherView
 {
     private readonly ComboBox _versions = Choice(), _loaders = Choice("原版", "Fabric", "Quilt", "Forge", "NeoForge"), _builds = Choice("自动选择"), _targets = Choice();
     private readonly TextBox _newName = Entry("例如：星河生存");
-    private readonly TextBlock _heroInfo = Txt("", 15, "285274"), _versionInfo = Txt("", 13, Muted), _profileHint = Txt("", 13, Muted);
+    private readonly TextBlock _heroInfo = Txt("", 13, "285274", true), _versionInfo = Txt("", 13, Muted), _profileHint = Txt("", 13, Muted);
+    private readonly TextBlock _heroVersion = Txt("", 13, Sky, true), _heroLoader = Txt("", 13, "246D62", true);
+    private Border _heroInstance = null!;
     private readonly StackPanel _instanceList = Stack(10);
     private readonly Grid _hero = new() { CornerRadius = new(25), Background = Fade("EBFAFF", "B5E5FF"), BorderThickness = new(1.5), BorderBrush = Brush("EBFFFFFF") };
     private StackPanel _heroCaption = null!;
@@ -35,20 +37,23 @@ internal sealed partial class MinecraftLauncherView
     {
         BuildScene();
         Lift(_hero, 16);
-        var edition = Txt("JAVA EDITION", 11, Sky, true); edition.CharacterSpacing = 180;
-        var eyebrow = new Border { HorizontalAlignment = HorizontalAlignment.Left, Padding = new(12,5,12,5), Background = Brush("A8FFFFFF"), BorderBrush = Brush("EFFFFFFF"), BorderThickness = new(1), CornerRadius = new(14),
-            Child = Row(8, new Border { Width = 7, Height = 7, CornerRadius = new(4), Background = Brush("13AD91") }, edition) };
+        var edition = Txt("JAVA EDITION", 12, Sky, true); edition.CharacterSpacing = 175;
+        var eyebrow = Row(10, new Border { Width = 29, Height = 3, CornerRadius = new(1.5), Background = Fade("22BEC7", "3989F7") }, edition);
+        _heroTitle.FontWeight = Microsoft.UI.Text.FontWeights.Bold;
+        _heroTitle.Foreground = Fade("153357", "195D88");
         _launch = Id(Btn("启动游戏", () => Launch(true), true, "\uE768"), "LaunchGame");
-        _launch.Padding = new(0); _launch.CornerRadius = new(17); _launch.Height = 54;
-        _launch.Background = Fade("008BAE", "365BD5");
-        _launch.BorderBrush = Fade("E4FCFFFF", "864286D0", true); _launch.BorderThickness = new(1, 1, 1, 3);
-        _launch.Content = LaunchFace(); Lift(_launch, 17);
+        _launch.Padding = new(0); _launch.CornerRadius = new(19); _launch.Height = 59;
+        _launch.Background = new LinearGradientBrush { StartPoint = new(0,0), EndPoint = new(.92, .68), GradientStops = {
+            new GradientStop { Color = ColorOf("02AAB9") }, new GradientStop { Color = ColorOf("0682C8"), Offset = .46 }, new GradientStop { Color = ColorOf("3858CD"), Offset = 1 } } };
+        _launch.BorderBrush = Fade("E4FCFFFF", "AF2156AD", true); _launch.BorderThickness = new(1, 1, 1, 4);
+        _launch.Content = LaunchFace(); Lift(_launch, 21);
         _install = Id(Btn("仅安装", () => Launch(false), false, "\uE896"), "InstallOnly");
-        _install.MinHeight = 53; _install.Background = Fade("FAFFFFFF", "B7ECF9FF", true); _install.CornerRadius = new(16);
+        _install.MinHeight = 51; _install.Background = Glass(); _install.CornerRadius = new(16);
         Lift(_install, 5);
-        _heroInfo.MaxLines = 2; _heroInfo.TextTrimming = TextTrimming.CharacterEllipsis;
-        var actions = Row(12, _launch, _install); actions.Margin = new(0, 12, 0, 0);
-        var caption = _heroCaption = Stack(6, eyebrow, _heroTitle, _heroInfo, actions);
+        _heroInstance = Pill(_heroInfo, "285274", "\uE8B7");
+        var badges = Row(7, _heroInstance, Pill(_heroVersion, Sky, "\uE8F1"), Pill(_heroLoader, "246D62", "\uE74C"));
+        var actions = Row(14, _launch, _install); actions.Margin = new(0, 10, 0, 0);
+        var caption = _heroCaption = Stack(7, eyebrow, _heroTitle, badges, actions);
         caption.HorizontalAlignment = HorizontalAlignment.Left; caption.VerticalAlignment = VerticalAlignment.Center;
         caption.Margin = new Thickness(30, 18, 30, 18); _hero.Children.Add(caption);
         _targets.SelectionChanged += (_, _) =>
@@ -98,11 +103,13 @@ internal sealed partial class MinecraftLauncherView
         bool vertical = sizing.StackCards;
         var inset = Math.Clamp(width * .041, 16, 74);
         _heroCaption.Margin = new(inset, 15, 12, 15);
-        _heroInfo.MaxWidth = Math.Max(190, width * .48);
+        _heroInfo.MaxWidth = Math.Clamp(width * .45 - 245, 80, 220);
+        _heroInstance.Visibility = width < 770 ? Visibility.Collapsed : Visibility.Visible;
+        _heroVersion.MaxWidth = Math.Clamp(width * .14, 70, 168);
         _hero.Height = sizing.HeroHeight;
         _heroTitle.CharacterSpacing = -35;
         _veil.Opacity = width < 690 ? 1 : .76;
-        _launch.Width = width < 570 ? 148 : width < 960 ? 176 : 195;
+        _launch.Width = width < 570 ? 153 : width < 960 ? 182 : 212;
         _homeColumns.ColumnDefinitions[0].Width = new GridLength(1.47, GridUnitType.Star);
         _homeColumns.ColumnDefinitions[1].Width = vertical ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         var secondary = (FrameworkElement)_homeColumns.Children[1];
@@ -147,7 +154,16 @@ internal sealed partial class MinecraftLauncherView
         _refresh.IsEnabled = false; _versionInfo.Text = "正在同步正式版本…";
         try
         {
-            var entries = await Task.Run(() => _service.GetVersionsAsync(root, cts.Token), cts.Token);
+            IReadOnlyList<MinecraftVersionInfo> entries;
+            try { entries = await Task.Run(() => _service.GetVersionsAsync(root, cts.Token), cts.Token); }
+            catch (HttpRequestException) when (!cts.IsCancellationRequested && request == _versionRequest)
+            {
+                // One retry for a transient first connection. Keep local versions usable.
+                _versionInfo.Text = "连接暂时失败，正在重试…";
+                await Task.Delay(650, cts.Token);
+                if (_disposed || request != _versionRequest) return;
+                entries = await Task.Run(() => _service.GetVersionsAsync(root, cts.Token), cts.Token);
+            }
             if (_disposed || request != _versionRequest) return;
             string prior = _prefs.Version;
             PopulateVersions(entries);
@@ -157,9 +173,10 @@ internal sealed partial class MinecraftLauncherView
         catch (Exception ex)
         {
             if (_disposed || request != _versionRequest) return;
-            _versionInfo.Text = "无法获取在线版本，已保留本机列表。可点击刷新重试。";
+            _versionInfo.Text = _versionNames.Count == 0 ? "没有可用版本，请检查网络后点击刷新版本。" : "未能同步在线版本，当前保留本机列表。";
             _versions.PlaceholderText = "暂无版本";
-            if (manual) Note(ex.Message, true); else Append(_versionInfo.Text + ex.Message);
+            if (manual || (!Busy && _active == null && _versionNames.Count == 0)) Note(_versionInfo.Text, true);
+            Append(ex.Message);
         }
         finally { if (!_disposed && request == _versionRequest) _refresh.IsEnabled = true; }
     }
@@ -192,7 +209,11 @@ internal sealed partial class MinecraftLauncherView
     {
         _customBase = BaseVersion(_prefs.GameDirectory, _active?.Version ?? _prefs.Version);
         _badge.Text = ActiveName;
-        _heroInfo.Text = $"{ActiveName}   /   {(GameVersion.Length == 0 ? "选择版本" : GameVersion)}   /   {LoaderText(LoaderKind)}";
+        _heroInfo.Text = ActiveName;
+        _heroVersion.Text = GameVersion.Length == 0 ? "待选版本" : GameVersion;
+        _heroLoader.Text = LoaderText(LoaderKind);
+        ToolTipService.SetToolTip(_heroInstance, ActiveName);
+        ToolTipService.SetToolTip(_heroVersion, _active?.Version ?? _prefs.Version);
         _profileHint.Text = _active == null ? "" : $"已绑定 {_active.Version}。如需更换版本，请切换至共享目录或新建实例。";
         _profileHint.Visibility = _active == null ? Visibility.Collapsed : Visibility.Visible;
         _versionPanel.Visibility = _refresh.Visibility = _install.Visibility = _active == null ? Visibility.Visible : Visibility.Collapsed;
@@ -225,9 +246,9 @@ internal sealed partial class MinecraftLauncherView
     private FrameworkElement BuildInstances()
     {
         _creation = Txt("", 13, Muted);
-        return Stack(14, Panel(Stack(14, Pair(Txt("新建独立实例", 18, Ink, true), Btn("配置版本", () => Activate(null))), _creation,
+        return Stack(16, Panel(Stack(14, Pair(WithArt("Instances", SectionText("新建独立实例", "独立存档、模组与配置，共享游戏资源和运行环境。"), 58), Btn("配置版本", () => Activate(null))), _creation,
             Pair(Id(_newName, "NewName", "实例名称"), Btn("创建并安装", () => Launch(false, _newName.Text.Trim()), true, "\uE710")),
-            Txt("存档、模组与配置相互独立。游戏资源和运行环境在实例间共享。", 12, Muted))),
+            Pair(Txt("已有整合包？可以直接导入为新实例。", 13, Muted), Btn("导入整合包", () => Navigate(PageId.Packs), false, "\uE896")))),
             Pair(Txt("我的实例", 18, Ink, true), Btn("重新扫描", () => { ReloadLocal(_prefs.Instance); _ = RefreshVersions(false); }, false, "\uE72C")), _instanceList);
     }
     private void Activate(MinecraftInstanceInfo? item)
@@ -238,7 +259,8 @@ internal sealed partial class MinecraftLauncherView
     private void RenderInstances()
     {
         _instanceList.Children.Clear();
-        _instanceList.Children.Add(Panel(Pair(Stack(4, Txt("共享目录", 16, Sky, true), Txt(_prefs.GameDirectory, 12, Muted)), Btn("使用共享目录", () => Activate(null))), 16));
+        var shared = WithArt("Content", Stack(4, Txt("共享目录", 16, Sky, true), Txt(_prefs.GameDirectory, 12, Muted)));
+        _instanceList.Children.Add(Panel(Pair(shared, Btn(_active == null ? "当前使用" : "使用共享目录", () => Activate(null), _active == null)), 16));
         foreach (var instance in _instances)
         {
             var select = Btn(instance == _active ? "当前实例" : "选用", () => Activate(instance), instance == _active);
@@ -253,7 +275,7 @@ internal sealed partial class MinecraftLauncherView
             }));
             delete.Foreground = Brush(Danger);
             var meta = $"{instance.Version}  ·  {LoaderText(instance.Loader)} {instance.LoaderVersion}";
-            var info = Stack(4, Txt(instance.Name, 16, Ink, true), Txt(meta, 13, Muted));
+            var info = WithArt("Instances", Stack(4, Txt(instance.Name, 16, Ink, true), Txt(meta, 13, Muted)));
             ToolTipService.SetToolTip(info, instance.Directory);
             _instanceList.Children.Add(Panel(Pair(info, Row(8, select, delete)), 16));
         }

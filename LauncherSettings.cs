@@ -31,16 +31,56 @@ internal sealed partial class MinecraftLauncherView
         _extra.Text = string.Join(Environment.NewLine, opts.ExtraJvmArgs);
         _auth = Id(Btn("微软账号登录", Login, true), "AccountAction");
         var save = Id(Btn("保存设置", SaveForm, true, "\uE74E"), "SaveSettings");
-        return Stack(15,
-            Panel(Stack(15, Pair(_accountLabel, _auth), Split(Field("离线玩家名", Id(_player, "PlayerName")), Field("最大内存（MB）", Id(_ram, "MaxMemory"))))),
-            Panel(Stack(14, Txt("游戏目录与窗口", 17, Ink, true),
-                Pair(Field("共享游戏目录", Id(_dir, "RootDirectory")), Btn("浏览", () => Pick(_dir, ""), false, "\uE8B7")),
-                Txt("切换目录不会移动旧存档。保存后重新读取此目录的版本和实例。", 12, Muted),
-                Pair(Split(Field("窗口宽度", _width), Field("窗口高度", _height)), _full))),
-            Panel(Stack(14, Txt("高级启动参数", 17, Ink, true),
-                Pair(Field("Java 可执行文件（可选）", _java), Btn("浏览", () => Pick(_java, ".exe"), false, "\uE8B7")),
-                Split(Field("自动加入服务器（可选）", _server), Field("端口", _port)), Field("额外虚拟机参数（可选）", _extra))),
-            Pair(Txt("修改后保存，下次启动游戏时生效。", 13, Muted), save));
+        var memoryPresets = Row(6);
+        var memoryChoices = new List<(Button Button, int Mb)>();
+        foreach (int gb in new[] { 2, 4, 6, 8 })
+        {
+            var preset = Id(Btn($"{gb} GB", () => _ram.Text = (gb * 1024).ToString()), "Ram" + gb);
+            preset.Padding = new(10, 6, 10, 6); preset.MinHeight = 32;
+            memoryPresets.Children.Add(preset);
+            memoryChoices.Add((preset, gb * 1024));
+        }
+        void ShowMemory()
+        {
+            int.TryParse(_ram.Text, out int mb);
+            foreach (var (button, value) in memoryChoices)
+            {
+                button.Background = value == mb ? Fade("C3F5FF", "ADDCFF") : Glass();
+                button.BorderBrush = Brush(value == mb ? "54B2E2" : "4876A8C6");
+            }
+        }
+        _ram.TextChanged += (_, _) => ShowMemory();
+        ShowMemory();
+        var player = Panel(Stack(15, Pair(WithArt("Account", _accountLabel), _auth),
+            Field("离线玩家名", Id(_player, "PlayerName")), Field("最大内存（MB）", Id(_ram, "MaxMemory")), memoryPresets));
+        var sizes = Id(Choice("自定义", "1280 × 720", "1600 × 900", "1920 × 1080", "2560 × 1440"), "WindowPreset", "窗口尺寸预设");
+        void MatchSize()
+        {
+            int index = sizes.Items.IndexOf(_width.Text + " × " + _height.Text);
+            sizes.SelectedIndex = Math.Max(index, 0);
+        }
+        MatchSize();
+        bool selecting = false;
+        sizes.SelectionChanged += (_, _) =>
+        {
+            if (sizes.SelectedIndex <= 0) return;
+            selecting = true;
+            string[] pair = sizes.SelectedItem.ToString()!.Split(" × ");
+            _width.Text = pair[0]; _height.Text = pair[1];
+            selecting = false;
+        };
+        _width.TextChanged += (_, _) => { if (!selecting) MatchSize(); };
+        _height.TextChanged += (_, _) => { if (!selecting) MatchSize(); };
+        var screen = Panel(Stack(15, WithArt("Settings", SectionText("游戏窗口", "选择预设尺寸，或直接填写宽度与高度。")),
+            Field("常用分辨率", sizes), Split(Field("窗口宽度", _width), Field("窗口高度", _height)), _full));
+        var folder = Panel(Stack(12, WithArt("Content", SectionText("游戏目录", "切换后重新扫描版本和实例，不会搬动原有存档。")),
+            Pair(Id(_dir, "RootDirectory", "共享游戏目录"), Btn("浏览", () => Pick(_dir, ""), false, "\uE8B7"))));
+        var advanced = new Expander { Header = SectionLabel("高级启动参数", "\uE9E9"), HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, CornerRadius = new(16), Background = Glass(),
+            Content = Stack(14, Pair(Field("Java 可执行文件（可选）", _java), Btn("浏览", () => Pick(_java, ".exe"), false, "\uE8B7")),
+                Split(Field("自动加入服务器（可选）", _server), Field("端口", _port)), Field("额外虚拟机参数（可选）", _extra)) };
+        return Stack(16, Pair(Txt("修改后保存，下次启动游戏时生效。", 13, Muted), save),
+            AdaptiveForm(player, screen), folder, Id(advanced, "AdvancedLaunch"));
     }
     private async void Pick(TextBox destination, string extension)
     {
@@ -135,7 +175,7 @@ internal sealed partial class MinecraftLauncherView
             hint.Text = mode == 2 ? "自动选取最新的兼容版本，安装到一个新实例。" : "支持 Modrinth 格式的 .mrpack 整合包，会自动安装所需版本和加载器。";
         }
         _packType.SelectionChanged += (_, _) => Mode(); Mode();
-        return Stack(14, Panel(Stack(18, Row(11, Icon("\uE896", 21), Txt("创建整合包实例", 19, Ink, true)),
+        return Stack(14, Panel(Stack(18, WithArt("Packs", SectionText("创建整合包实例", "将模组和配置安装到单独的游戏目录。"), 64),
             Field("导入方式", Id(_packType, "PackMode")), Pair(Id(_packSource, "PackSource", "整合包来源"), browse), hint, _matchPack,
             Field("实例名称", Id(_packName, "PackName")),
             Pair(Txt("仅导入可信来源的内容，不会覆盖同名实例。", 13, Muted), Id(Btn("开始导入", ImportPack, true, "\uE896"), "ImportPack")))));

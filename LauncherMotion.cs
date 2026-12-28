@@ -268,31 +268,18 @@ internal sealed partial class MinecraftLauncherView
     }
     private Grid LaunchFace()
     {
-        var face = new Grid { Height = 50, CornerRadius = new(15) };
+        var face = new Grid { Height = 54, CornerRadius = new(17), Background = Fade("38FFFFFF", "00000000", true) };
+        face.Children.Add(new Border { Height = 1.5, Margin = new(12, 1, 12, 0), VerticalAlignment = VerticalAlignment.Top, Background = Fade("B8FFFFFF", "23FFFFFF") });
         var shine = new Border { Width = 52, Height = 50, HorizontalAlignment = HorizontalAlignment.Left, IsHitTestVisible = false,
             Background = new LinearGradientBrush { StartPoint = new(0,0), EndPoint = new(1,.35), GradientStops = {
                 new GradientStop { Color = ColorOf("00FFFFFF") }, new GradientStop { Color = ColorOf("6FFFFFFF"), Offset = .53 }, new GradientStop { Color = ColorOf("00FFFFFF"), Offset = 1 } } } };
         face.Children.Add(shine);
         Trail(shine, 193, 0, 5.4, 0, .48f, false);
-        var play = Icon("\uE768", 14); play.Foreground = Brush("FFFFFF");
-        var chip = new Border { Width = 27, Height = 27, CornerRadius = new(14), Background = Brush("40FFFFFF"), BorderThickness = new(1), BorderBrush = Brush("70FFFFFF"), Child = play };
-        var title = Row(10, chip, Txt("启动游戏", 17, "FFFFFF", true)); title.HorizontalAlignment = HorizontalAlignment.Center;
+        var play = new Microsoft.UI.Xaml.Shapes.Polygon { Fill = Brush("186CC2"), Points = { new(0,0), new(12,8), new(0,16) }, Margin = new(3,0,0,0), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var chip = new Border { Width = 32, Height = 32, CornerRadius = new(16), Background = Fade("FFFFFF", "BEEFFF", true), BorderThickness = new(1), BorderBrush = Brush("E8FFFFFF"), Child = play };
+        var title = Row(11, chip, Txt("启动游戏", 18, "FFFFFF", true)); title.HorizontalAlignment = HorizontalAlignment.Center;
         face.Children.Add(title); _launch.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         return face;
-    }
-    private static Border CubeMark()
-    {
-        var tile = new Canvas { Width = 40, Height = 40 };
-        void Face(string color, params Windows.Foundation.Point[] corners)
-        {
-            var shape = new Microsoft.UI.Xaml.Shapes.Polygon { Fill = Brush(color) };
-            foreach (var p in corners) shape.Points.Add(p);
-            tile.Children.Add(shape);
-        }
-        Face("DAFFFE", new(20,5), new(34,12), new(20,19), new(6,12));
-        Face("A6EFFA", new(6,14), new(19,21), new(19,35), new(6,28));
-        Face("66CCFF", new(21,21), new(34,14), new(34,28), new(21,35));
-        return Lift(new Border { Background = Fade("20BDCC", "365BD5", true), Width = 42, Height = 42, CornerRadius = new(14), BorderThickness = new(1), BorderBrush = Brush("EDFFFFFF"), Child = tile }, 10);
     }
     private void RevealPage(PageId previous, PageId current)
     {

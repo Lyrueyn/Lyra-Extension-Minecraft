@@ -11,7 +11,7 @@ internal sealed partial class MinecraftLauncherView
     private const string ContentBlue = Sky, ContentMuted = Muted;
     private const int ContentPageSize = 16, DiscoverPageSize = 10;
     private ComboBox _contentType = null!;
-    private TextBlock _contentPath = null!, _contentCount = null!;
+    private TextBlock _contentPath = null!, _contentCount = null!, _contentTarget = null!;
     private StackPanel _contentRows = null!;
     private Button _contentBack = null!, _contentNext = null!;
     private int _contentPage, _contentRevision;
@@ -22,6 +22,10 @@ internal sealed partial class MinecraftLauncherView
     private TextBox _discoverQuery = null!;
     private TextBlock _discoverContext = null!, _discoverCount = null!;
     private StackPanel _discoverRows = null!;
+    private Grid _discoverSummary = null!;
+    private Border _discoverSuggestions = null!;
+    private string? _suggestedKind;
+    private string _discoverTerm = "";
     private Button _discoverBack = null!, _discoverNext = null!;
     private int _discoverPage, _discoverRevision;
 
@@ -44,26 +48,69 @@ internal sealed partial class MinecraftLauncherView
         _ => $"{bytes} B"
     };
 
+    // 图标占固定宽度，文字列获得余下空间，长路径和项目名称不会挤走操作按钮。
+    private static Grid ContentLead(FrameworkElement icon, FrameworkElement text)
+    {
+        var grid = new Grid { ColumnSpacing = 12, ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition() } };
+        Grid.SetColumn(text, 1);
+        grid.Children.Add(icon);
+        grid.Children.Add(text);
+        return grid;
+    }
+
+    // 窗口缩放只调整行列，不重读元数据、不丢失已展开的兼容版本。
+    private static Grid ContentTiles(IEnumerable<FrameworkElement> tiles, bool suggestions = false)
+    {
+        var grid = new Grid { RowSpacing = 10, ColumnSpacing = 10 };
+        foreach (var tile in tiles) grid.Children.Add(tile);
+        void ArrangeTiles(double width)
+        {
+            int columns = Math.Min(grid.Children.Count, suggestions ? (width >= 800 ? 4 : 2) : (width >= 990 ? 2 : 1));
+            if (columns == grid.ColumnDefinitions.Count) return;
+            grid.ColumnDefinitions.Clear();
+            grid.RowDefinitions.Clear();
+            for (int i = 0; i < columns; i++) grid.ColumnDefinitions.Add(new ColumnDefinition());
+            for (int i = 0; i < grid.Children.Count; i++)
+            {
+                if (i % columns == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                Grid.SetRow((FrameworkElement)grid.Children[i], i / columns);
+                Grid.SetColumn((FrameworkElement)grid.Children[i], i % columns);
+            }
+        }
+        ArrangeTiles(0);
+        grid.SizeChanged += (_, e) => ArrangeTiles(e.NewSize.Width);
+        return grid;
+    }
+
+    private static void ContentPager(Button back, Button next, bool hasBack, bool hasNext)
+    {
+        back.Visibility = hasBack ? Visibility.Visible : Visibility.Collapsed;
+        next.Visibility = hasNext ? Visibility.Visible : Visibility.Collapsed;
+        if (back.Parent is StackPanel pager) pager.Visibility = hasBack || hasNext ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private FrameworkElement BuildContentPage()
     {
         _contentType = Id(Choice("模组", "资源包", "光影包"), "ContentKind", "本地内容类型");
         _contentType.Width = 112;
-        _contentPath = Txt("", 12, ContentMuted);
-        _contentPath.TextWrapping = TextWrapping.Wrap;
+        _contentTarget = Id(ContentLine("", 1, 18, Ink, true), "ContentTarget");
+        _contentPath = Id(ContentLine("", 2, 13), "ContentPath");
         _contentPath.IsTextSelectionEnabled = true;
-        _contentCount = Txt("", 13, ContentBlue, true);
-        _contentCount.VerticalAlignment = VerticalAlignment.Center;
-        _contentRows = Stack(8);
-        _contentBack = Btn("上一页", () => ContentLoad(_contentPage - 1));
-        _contentNext = Btn("下一页", () => ContentLoad(_contentPage + 1));
-        _contentBack.IsEnabled = _contentNext.IsEnabled = false;
+        _contentCount = Id(Txt("", 13, ContentBlue, true), "ContentCount");
+        _contentRows = Stack(10);
+        _contentBack = Id(Btn("上一页", () => ContentLoad(_contentPage - 1)), "ContentBack");
+        _contentNext = Id(Btn("下一页", () => ContentLoad(_contentPage + 1)), "ContentNext");
+        var pager = Row(6, _contentBack, _contentNext);
+        pager.HorizontalAlignment = HorizontalAlignment.Right;
+        ContentPager(_contentBack, _contentNext, false, false);
         _contentType.SelectionChanged += (_, _) => ContentLoad(0);
+        var refresh = Id(Btn("刷新", RefreshContent, false, "\uE72C"), "ContentRefresh");
+        var open = Id(Btn("打开目录", OpenContentFolder, false, "\uE8B7"), "ContentOpen");
         return Stack(12,
-            Panel(Stack(10,
-                Pair(Txt("本地内容", 19, Ink, true), Row(8, _contentType, Btn("刷新", RefreshContent, false, "\uE72C"))),
-                Pair(_contentPath, Btn("打开目录", OpenContentFolder, false, "\uE8B7")),
-                Pair(_contentCount, Row(6, _contentBack, _contentNext))), 16),
-            _contentRows);
+            Panel(Stack(12,
+                Pair(WithArt("Content", Stack(2, _contentTarget, _contentCount)), Row(8, _contentType, refresh)),
+                Pair(_contentPath, open)), 18),
+            pager, _contentRows);
     }
 
     private void RefreshContent() => ContentLoad(_contentPage);
@@ -84,10 +131,12 @@ internal sealed partial class MinecraftLauncherView
     // 只在后台解读当前页。切换目录、类别或页码后，旧任务不得覆盖新列表。
     private async void ContentLoad(int page)
     {
-        if (_contentRows is null || _contentType.SelectedIndex < 0) return;
+        if (_disposed || _contentRows is null || _contentType.SelectedIndex < 0) return;
         int revision = ++_contentRevision;
-        _contentBack.IsEnabled = _contentNext.IsEnabled = false;
+        ContentPager(_contentBack, _contentNext, false, false);
         _contentRows.Children.Clear();
+        _contentTarget.Text = ActiveName;
+        ToolTipService.SetToolTip(_contentTarget, ActiveName);
         _contentCount.Text = "正在读取本地内容…";
         _contentPath.Text = "";
         try
@@ -98,6 +147,7 @@ internal sealed partial class MinecraftLauncherView
             _contentRoot = root;
             var kind = (MinecraftContentKind)_contentType.SelectedIndex;
             _contentPath.Text = MinecraftContentService.GetDirectory(root, kind);
+            ToolTipService.SetToolTip(_contentPath, _contentPath.Text);
             var items = await Task.Run(() => MinecraftContentService.List(root, kind));
             if (revision != _contentRevision) return;
             int pages = Math.Max(1, (items.Count + ContentPageSize - 1) / ContentPageSize);
@@ -111,13 +161,26 @@ internal sealed partial class MinecraftLauncherView
                 return (item, metadata);
             }).ToArray());
             if (revision != _contentRevision) return;
-            _contentCount.Text = $"共 {items.Count} 项  ·  已启用 {items.Count(i => i.Enabled)}  ·  {_contentPage + 1} / {pages} 页";
-            _contentBack.IsEnabled = _contentPage > 0;
-            _contentNext.IsEnabled = _contentPage + 1 < pages;
+            _contentCount.Text = $"共 {items.Count} 项  ·  已启用 {items.Count(i => i.Enabled)}" +
+                (pages > 1 ? $"  ·  {_contentPage + 1} / {pages} 页" : "");
+            ContentPager(_contentBack, _contentNext, _contentPage > 0, _contentPage + 1 < pages);
             if (items.Count == 0)
-                _contentRows.Children.Add(Panel(Txt($"此目录还没有{_contentType.SelectedItem}。可在资源发现页搜索并下载。", 13, ContentMuted), 16));
-            foreach (var (item, metadata) in entries)
-                _contentRows.Children.Add(ContentCard(root, kind, item, metadata, revision));
+            {
+                string label = $"{_contentType.SelectedItem}";
+                string format = kind == MinecraftContentKind.Mods ? ".jar 文件" : ".zip 文件或文件夹";
+                var discover = Id(Btn($"发现{label}", () =>
+                {
+                    if (Busy || revision != _contentRevision) return;
+                    _discoverType.SelectedIndex = (int)kind;
+                    _discoverQuery.Text = "";
+                    ResetDiscovery();
+                    Navigate(PageId.Discover);
+                }, true, "\uE721"), "ContentDiscover");
+                var empty = SectionText($"还没有{label}", $"也可将 {format}放入上方目录，再刷新。");
+                _contentRows.Children.Add(Panel(Pair(WithArt("Discover", empty, 62), discover), 22));
+                return;
+            }
+            _contentRows.Children.Add(ContentTiles(entries.Select(entry => ContentCard(root, kind, entry.item, entry.metadata, revision))));
         }
         catch (Exception ex)
         {
@@ -187,15 +250,15 @@ internal sealed partial class MinecraftLauncherView
     {
         _discoverType = Id(Choice("模组", "资源包", "光影包", "整合包"), "DiscoverKind", "资源类型");
         _discoverType.Width = 110;
-        _discoverQuery = Id(Entry("输入关键词，留空浏览热门项目"), "ModrinthQuery", "资源搜索");
+        _discoverQuery = Id(Entry("搜索项目名称或关键词"), "ModrinthQuery", "资源搜索");
         _discoverQuery.MaxLength = 200;
-        _discoverContext = Txt("", 12, ContentMuted);
-        _discoverContext.TextWrapping = TextWrapping.Wrap;
-        _discoverCount = Txt("", 13, ContentBlue, true);
-        _discoverCount.VerticalAlignment = VerticalAlignment.Center;
-        _discoverBack = Btn("上一页", () => DiscoverSearch(_discoverPage - 1));
-        _discoverNext = Btn("下一页", () => DiscoverSearch(_discoverPage + 1));
-        _discoverRows = Stack(8);
+        _discoverContext = Id(Txt("", 13, ContentMuted), "DiscoverContext");
+        _discoverCount = Id(Txt("", 14, ContentBlue, true), "DiscoverCount");
+        _discoverBack = Id(Btn("上一页", () => DiscoverSearch(_discoverPage - 1)), "DiscoverBack");
+        _discoverNext = Id(Btn("下一页", () => DiscoverSearch(_discoverPage + 1)), "DiscoverNext");
+        _discoverSummary = Pair(_discoverCount, Row(6, _discoverBack, _discoverNext));
+        _discoverSuggestions = Panel(Stack(0), 18);
+        _discoverRows = Stack(10);
         _discoverQuery.KeyDown += (_, e) =>
         {
             if (e.Key != VirtualKey.Enter) return;
@@ -203,15 +266,18 @@ internal sealed partial class MinecraftLauncherView
             DiscoverSearch(0);
         };
         _discoverType.SelectionChanged += (_, _) => ResetDiscovery();
-        _discoverQuery.TextChanged += (_, _) => ResetDiscovery();
+        // TextChanged 也可能在推荐按钮已发起请求后才触发，不能作废刚提交的同一关键词。
+        _discoverQuery.TextChanged += (_, _) =>
+        {
+            if (_discoverQuery.Text.Trim() != _discoverTerm) ResetDiscovery();
+        };
+        var popular = Id(Btn("浏览热门", () => DiscoverTerm(""), false, "\uE734"), "DiscoverPopular");
+        var search = Id(Btn("搜索", () => DiscoverSearch(0), true, "\uE721"), "DiscoverSearch");
+        var source = WithArt("Discover", Stack(3, Txt("Modrinth", 20, Ink, true), _discoverContext), 52);
         ResetDiscovery();
         return Stack(12,
-            Panel(Stack(10,
-                Txt("Modrinth 资源发现", 19, Ink, true),
-                Pair(_discoverQuery, Row(8, _discoverType, Btn("搜索", () => DiscoverSearch(0), true, "\uE721"))),
-                _discoverContext,
-                Pair(_discoverCount, Row(6, _discoverBack, _discoverNext))), 16),
-            _discoverRows);
+            Panel(Stack(15, Pair(source, popular), Pair(_discoverQuery, Row(8, _discoverType, search))), 18),
+            _discoverSummary, _discoverRows, _discoverSuggestions);
     }
 
     private string DiscoverKind => _discoverType.SelectedIndex switch
@@ -219,45 +285,117 @@ internal sealed partial class MinecraftLauncherView
         1 => "resourcepack", 2 => "shader", 3 => "modpack", _ => "mod"
     };
 
+    private void DiscoverTerm(string term)
+    {
+        if (Busy) return;
+        _discoverQuery.Text = term;
+        DiscoverSearch(0);
+    }
+
+    private FrameworkElement SuggestedSearches(string kind)
+    {
+        // 这些是本地关键词，并非联网拉取的项目或排行。
+        (string topic, string term, string glyph)[] terms = kind switch
+        {
+            "resourcepack" => [("高清材质", "Faithful", "\uE91B"), ("简约风格", "Bare Bones", "\uE790"),
+                ("界面美化", "GUI", "\uECAA"), ("生物动画", "Fresh Animations", "\uE768")],
+            "shader" => [("自然光照", "Complementary", "\uE706"), ("轻量光影", "MakeUp", "\uE945"),
+                ("电影质感", "Bliss", "\uE8B2"), ("原版风格", "Vanilla", "\uE790")],
+            "modpack" => [("性能优化", "Fabulously Optimized", "\uE945"), ("机械自动化", "Create", "\uE713"),
+                ("冒险探索", "Adventure", "\uE707"), ("空岛生存", "Skyblock", "\uE753")],
+            _ => [("渲染优化", "Sodium", "\uE945"), ("小地图", "Minimap", "\uE707"),
+                ("合成配方", "JEI", "\uE8FD"), ("机械自动化", "Create", "\uE713")]
+        };
+        var cards = terms.Select((item, index) =>
+        {
+            var button = Id(Btn($"{item.topic}：{item.term}", () => DiscoverTerm(item.term)), $"DiscoverSuggestion{index}");
+            button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            button.VerticalAlignment = VerticalAlignment.Stretch;
+            button.Padding = new Thickness(14, 15, 14, 15);
+            var icon = Icon(item.glyph, 20);
+            icon.Foreground = Brush(index % 2 == 0 ? Sky : Mint);
+            button.Content = ContentLead(icon, Stack(4, Txt(item.topic, 15, Ink, true), ContentLine(item.term, 2, 13, ContentBlue)));
+            return button;
+        });
+        return Stack(12, Txt($"{_discoverType.SelectedItem}推荐搜索", 16, Ink, true), ContentTiles(cards, true));
+    }
+
     private void ResetDiscovery()
     {
         ++_discoverRevision;
-        if (_discoverRows is null) return;
+        if (_disposed || _discoverRows is null) return;
+        _discoverTerm = _discoverQuery.Text.Trim();
         _discoverPage = 0;
         _discoverRows.Children.Clear();
-        _discoverBack.IsEnabled = _discoverNext.IsEnabled = false;
-        _discoverCount.Text = "等待搜索";
+        _discoverRows.Visibility = _discoverSummary.Visibility = Visibility.Collapsed;
+        _discoverSuggestions.Visibility = Visibility.Visible;
+        ContentPager(_discoverBack, _discoverNext, false, false);
         string version = GameVersion;
+        bool hasVersion = !string.IsNullOrWhiteSpace(version);
         string filter = DiscoverKind is "resourcepack" or "shader" ? "仅按游戏版本筛选"
             : LoaderKind != MinecraftLoaderKind.Vanilla ? LoaderKind.ToString()
-            : DiscoverKind == "mod" ? "原版可浏览，安装模组前请先选择加载器" : "全部加载器";
-        _discoverContext.Text = string.IsNullOrWhiteSpace(version) ? "请先选择游戏版本。" : $"Minecraft {version}  ·  {filter}";
+            : DiscoverKind == "mod" ? "原版仅浏览，安装需加载器" : "全部加载器";
+        _discoverContext.Text = hasVersion ? $"Minecraft {version}  ·  {filter}" : "按游戏版本筛选兼容资源";
+        string key = hasVersion ? DiscoverKind : DiscoverKind + ":offline";
+        if (_suggestedKind == key) return;
+        _suggestedKind = key;
+        var suggestions = SuggestedSearches(DiscoverKind);
+        _discoverSuggestions.Child = hasVersion ? suggestions : Stack(14,
+            Pair(Txt("搜索前请先选择游戏版本。", 14, Ink, true),
+                Id(Btn("选择版本", () => Navigate(PageId.Home), true), "DiscoverChooseVersion")), suggestions);
     }
 
     private async void DiscoverSearch(int page)
     {
-        if (Busy || page < 0) return;
+        if (Busy || _disposed || page < 0) return;
         string version = GameVersion, query = _discoverQuery.Text.Trim(), kind = DiscoverKind;
         if (string.IsNullOrWhiteSpace(version)) { Note("请先选择游戏版本，再搜索资源。", true); return; }
         var loader = LoaderKind;
-        int revision = _discoverRevision;
+        int revision = ++_discoverRevision;
+        _discoverTerm = query;
+        _discoverRows.Children.Clear();
+        _discoverRows.Visibility = _discoverSummary.Visibility = Visibility.Visible;
+        _discoverSuggestions.Visibility = Visibility.Collapsed;
+        _discoverCount.Text = $"正在查找{_discoverType.SelectedItem}…";
+        ContentPager(_discoverBack, _discoverNext, false, false);
+        _discoverRows.Children.Add(Id(new ProgressBar { IsIndeterminate = true, Foreground = Brush(Sky) }, "DiscoverProgress"));
         await Work("正在搜索 Modrinth…", async ct =>
         {
-            // 多取一项判断是否确有下一页，偏移仍按完整页长计算。
-            var hits = await _discoverService.SearchAsync(query, kind, version, loader,
-                DiscoverPageSize + 1, page * DiscoverPageSize, ct);
-            ct.ThrowIfCancellationRequested();
+            IReadOnlyList<ModrinthSearchHit> hits;
+            try
+            {
+                // 多取一项判断是否确有下一页，偏移仍按完整页长计算。
+                hits = await _discoverService.SearchAsync(query, kind, version, loader,
+                    DiscoverPageSize + 1, page * DiscoverPageSize, ct);
+                ct.ThrowIfCancellationRequested();
+            }
+            catch (Exception ex)
+            {
+                if (revision != _discoverRevision) return;
+                _discoverRows.Children.Clear();
+                _discoverCount.Text = ct.IsCancellationRequested ? "搜索已取消" : ex is OperationCanceledException ? "搜索超时" : "搜索失败";
+                var retry = Id(Btn("重试", () => DiscoverSearch(page), true, "\uE72C"), "DiscoverRetry");
+                string reason = ct.IsCancellationRequested ? "可重新搜索本页。" : "无法获取 Modrinth 资源，请检查网络连接。";
+                _discoverRows.Children.Add(Panel(Pair(Txt(reason, 13, ContentMuted), retry), 16));
+                throw; // Work 仍负责状态栏、日志与取消处理。
+            }
             if (revision != _discoverRevision) return;
-            int current = ++_discoverRevision;
             _discoverPage = page;
-            _discoverBack.IsEnabled = page > 0;
-            _discoverNext.IsEnabled = hits.Count > DiscoverPageSize;
-            _discoverCount.Text = $"第 {page + 1} 页  ·  本页 {Math.Min(hits.Count, DiscoverPageSize)} 项";
+            bool more = hits.Count > DiscoverPageSize;
+            ContentPager(_discoverBack, _discoverNext, page > 0, more);
             _discoverRows.Children.Clear();
             if (hits.Count == 0)
-                _discoverRows.Children.Add(Panel(Txt("没有找到匹配项目，请尝试其他关键词或游戏版本。", 13, ContentMuted), 16));
-            foreach (var hit in hits.Take(DiscoverPageSize))
-                _discoverRows.Children.Add(DiscoverCard(hit, kind, version, loader, current));
+            {
+                _discoverCount.Text = page > 0 ? "本页暂无项目" : $"未找到与当前配置匹配的{_discoverType.SelectedItem}";
+                var change = Id(Btn("更换版本", () => Navigate(PageId.Home)), "DiscoverChangeVersion");
+                string hint = kind is "resourcepack" or "shader" ? "试试其他关键词或游戏版本。" : "试试其他关键词、游戏版本或加载器。";
+                _discoverRows.Children.Add(Panel(Pair(Txt(hint, 13, ContentMuted), change), 16));
+                _discoverSuggestions.Visibility = Visibility.Visible;
+                return;
+            }
+            string title = query.Length == 0 ? $"热门{_discoverType.SelectedItem}" : "搜索结果";
+            _discoverCount.Text = page > 0 || more ? $"{title}  ·  第 {page + 1} 页" : $"{title}  ·  {hits.Count} 项";
+            _discoverRows.Children.Add(ContentTiles(hits.Take(DiscoverPageSize).Select(hit => DiscoverCard(hit, kind, version, loader, revision))));
         });
     }
 
@@ -265,7 +403,7 @@ internal sealed partial class MinecraftLauncherView
     {
         bool pack = kind == "modpack";
         var title = ContentLine(hit.Title, 2, 16, Ink, true);
-        var credit = ContentLine($"{hit.Author}  ·  {hit.Downloads:N0} 次下载", 1, 12, ContentBlue);
+        var credit = ContentLine($"{hit.Author}  ·  {hit.Downloads:N0} 次下载", 2, 12, ContentBlue);
         var details = Stack(4);
         details.Visibility = Visibility.Collapsed;
         var body = Stack(7);
@@ -274,7 +412,7 @@ internal sealed partial class MinecraftLauncherView
         var versions = Btn("兼容版本", ShowVersions);
         if (kind == "mod" && loader == MinecraftLoaderKind.Vanilla) install.IsEnabled = false;
         if (!pack) ToolTipService.SetToolTip(install, "下载最新匹配版本及其必需依赖");
-        var lead = new Border { Width = 48, Height = 48, CornerRadius = new(11), Background = Brush("D8F1FF"), Child = Icon("\uE8B7", 20) };
+        var lead = new Border { Width = 48, Height = 48, CornerRadius = new(11), Background = Brush("D8F1FF"), Child = Prism(pack ? "Packs" : "Content", 36) };
         if (Uri.TryCreate(hit.IconUrl, UriKind.Absolute, out var url) && url.Scheme == "https" && url.Host == "cdn.modrinth.com")
         {
             var image = new BitmapImage { DecodePixelWidth = 96 };
@@ -282,9 +420,7 @@ internal sealed partial class MinecraftLauncherView
             image.UriSource = url;
             lead.Background = new ImageBrush { ImageSource = image, Stretch = Stretch.UniformToFill };
         }
-        var summary = Stack(4, title, credit);
-        var head = new Grid { ColumnSpacing = 12, ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition() } };
-        Grid.SetColumn(summary, 1); head.Children.Add(lead); head.Children.Add(summary);
+        var head = ContentLead(lead, Stack(4, title, credit));
         body.Children.Add(Pair(head, Row(6, versions, install)));
         if (!string.IsNullOrWhiteSpace(hit.Description)) body.Children.Add(ContentLine(hit.Description, 3, 13));
         body.Children.Add(details);

@@ -20,9 +20,9 @@ internal sealed partial class MinecraftLauncherView
     private Border BuildShortcuts()
     {
         var rows = Stack(12, SectionLabel("快捷操作", "\uE945"),
-            Shortcut("新建独立实例", "隔离存档、模组和配置", "\uE710", "11876F", PageId.Instances),
-            Shortcut("导入整合包", "本地文件、链接或项目", "\uE8B7", "7956B9", PageId.Packs),
-            Shortcut("发现资源", "从 Modrinth 获取内容", "\uE721", Sky, PageId.Discover));
+            Shortcut("新建独立实例", "隔离存档、模组和配置", "11876F", PageId.Instances),
+            Shortcut("导入整合包", "本地文件、链接或项目", "7956B9", PageId.Packs),
+            Shortcut("发现资源", "从 Modrinth 获取内容", Sky, PageId.Discover));
         rows.Background = Brush("00000000"); // receive moves through the gaps
         rows.AddHandler(PointerMovedEvent, new PointerEventHandler(TrackShortcut), true);
         rows.AddHandler(PointerPressedEvent, new PointerEventHandler(TrackShortcut), true);
@@ -37,16 +37,15 @@ internal sealed partial class MinecraftLauncherView
         return surface;
     }
 
-    private Button Shortcut(string text, string detail, string glyph, string color, PageId destination)
+    private Button Shortcut(string text, string detail, string color, PageId destination)
     {
         var tint = color == Sky ? "D3EFFF" : color == "11876F" ? "CFF6EC" : "E9E0FF";
-        var icon = Icon(glyph, 19); icon.Foreground = Brush("FFFFFF");
-        var tile = new Border { Width = 41, Height = 41, Background = Fade(color == Sky ? "48C3F3" : color == "11876F" ? "51DAB5" : "B299FF", color, true), BorderThickness = new(1), BorderBrush = Brush("AAFFFFFF"), CornerRadius = new(13), Child = icon };
+        var tile = new Border { Width = 49, Height = 49, Child = Prism(destination.ToString(), 49) };
         var arrow = Icon("\uE76C", 12); arrow.Foreground = Brush(color);
         var face = new Border
         {
             Background = Fade("ECFFFFFF", "BF" + tint), BorderBrush = Fade("FFFFFFFF", "50" + color, true),
-            BorderThickness = new(1), CornerRadius = new(16), Padding = new(14, 11, 14, 11), IsHitTestVisible = false,
+            BorderThickness = new(1), CornerRadius = new(16), Padding = new(10, 7, 14, 7), IsHitTestVisible = false,
             Child = Pair(Row(12, tile, Stack(2, Txt(text, 15, Ink, true), Txt(detail, 12, Muted))), arrow)
         };
         var clear = Brush("00000000");
