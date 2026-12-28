@@ -1,7 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
 using static LyraMinecraft.LauncherStorage;
 
 namespace LyraMinecraft;
@@ -34,19 +33,21 @@ internal sealed partial class MinecraftLauncherView
 
     private FrameworkElement BuildHome()
     {
-        if (File.Exists(_art)) _hero.Background = new ImageBrush { ImageSource = new BitmapImage(new Uri(_art)), Stretch = Stretch.UniformToFill, AlignmentX = AlignmentX.Center };
-        Lift(_hero, 12);
-        _hero.Children.Add(new Border { Background = new LinearGradientBrush { StartPoint = new(0,0), EndPoint = new(1,0), GradientStops = {
-            new GradientStop { Color = ColorOf("BCF7FDFF") }, new GradientStop { Color = ColorOf("72F5FFFF"), Offset = .33 }, new GradientStop { Color = ColorOf("00FFFFFF"), Offset = .61 } } }, IsHitTestVisible = false });
-        var edition = Txt("JAVA EDITION", 12, Sky, true); edition.CharacterSpacing = 185;
-        var eyebrow = Row(10, new Border { Width = 24, Height = 2, Background = Brush(Sky) }, edition);
+        BuildScene();
+        Lift(_hero, 16);
+        var edition = Txt("JAVA EDITION", 11, Sky, true); edition.CharacterSpacing = 180;
+        var eyebrow = new Border { HorizontalAlignment = HorizontalAlignment.Left, Padding = new(12,5,12,5), Background = Brush("A8FFFFFF"), BorderBrush = Brush("EFFFFFFF"), BorderThickness = new(1), CornerRadius = new(14),
+            Child = Row(8, new Border { Width = 7, Height = 7, CornerRadius = new(4), Background = Brush("13AD91") }, edition) };
         _launch = Id(Btn("启动游戏", () => Launch(true), true, "\uE768"), "LaunchGame");
-        _launch.Padding = new Thickness(28, 13, 28, 13); _launch.FontSize = 16; _launch.CornerRadius = new(16);
+        _launch.Padding = new(0); _launch.CornerRadius = new(17); _launch.Height = 54;
+        _launch.Background = Fade("008BAE", "365BD5");
+        _launch.BorderBrush = Fade("E4FCFFFF", "864286D0", true); _launch.BorderThickness = new(1, 1, 1, 3);
+        _launch.Content = LaunchFace(); Lift(_launch, 17);
         _install = Id(Btn("仅安装", () => Launch(false), false, "\uE896"), "InstallOnly");
-        _install.MinHeight = 48; _install.Background = Brush("DEFFFFFF"); _install.CornerRadius = new(16);
+        _install.MinHeight = 53; _install.Background = Fade("FAFFFFFF", "B7ECF9FF", true); _install.CornerRadius = new(16);
         Lift(_install, 5);
         _heroInfo.MaxLines = 2; _heroInfo.TextTrimming = TextTrimming.CharacterEllipsis;
-        var actions = Row(12, _launch, _install); actions.Margin = new(0, 15, 0, 0);
+        var actions = Row(12, _launch, _install); actions.Margin = new(0, 12, 0, 0);
         var caption = _heroCaption = Stack(6, eyebrow, _heroTitle, _heroInfo, actions);
         caption.HorizontalAlignment = HorizontalAlignment.Left; caption.VerticalAlignment = VerticalAlignment.Center;
         caption.Margin = new Thickness(30, 18, 30, 18); _hero.Children.Add(caption);
@@ -86,7 +87,7 @@ internal sealed partial class MinecraftLauncherView
         _homeColumns = Split(config, shortcuts);
         _homeColumns.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _homeColumns.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _homeColumns.RowSpacing = 14;
+        _homeColumns.RowSpacing = 16;
         return Stack(20, _hero, _homeColumns);
     }
     private static StackPanel SectionLabel(string title, string glyph)
@@ -94,14 +95,17 @@ internal sealed partial class MinecraftLauncherView
         var icon = Icon(glyph, 18); icon.Foreground = Brush(Sky);
         var label = Row(9, icon, Txt(title, 18, Ink, true)); label.MinHeight = 37; return label;
     }
-    private static Button Shortcut(string text, string detail, string glyph, string color, Action action)
+    private Button Shortcut(string text, string detail, string glyph, string color, Action action)
     {
-        var b = Btn(text, action); b.Padding = new(14, 11, 14, 11); b.Background = Fade("DFFFFFFF", "89FFFFFF");
-        b.BorderBrush = Brush("F2FFFFFF"); b.CornerRadius = new(15); Lift(b, 4);
+        var b = Btn(text, action); b.Padding = new(14, 11, 14, 11);
+        var tint = color == Sky ? "D3EFFF" : color == "11876F" ? "CFF6EC" : "E9E0FF";
+        b.Background = Fade("ECFFFFFF", "BF" + tint);
+        b.BorderBrush = Fade("FFFFFFFF", "50" + color, true); b.CornerRadius = new(16); Lift(b, 7);
         b.HorizontalContentAlignment = b.HorizontalAlignment = HorizontalAlignment.Stretch;
-        var icon = Icon(glyph, 18); icon.Foreground = Brush(color);
-        var tile = new Border { Width = 40, Height = 40, Background = Fade("18" + color,"30" + color,true), CornerRadius = new(13), Child = icon };
-        b.Content = Pair(Row(12, tile, Stack(2, Txt(text, 14, Ink, true), Txt(detail, 12, Muted))), Icon("\uE76C", 12));
+        var icon = Icon(glyph, 19); icon.Foreground = Brush("FFFFFF");
+        var tile = Lift(new Border { Width = 41, Height = 41, Background = Fade(color == Sky ? "48C3F3" : color == "11876F" ? "51DAB5" : "B299FF",color,true), BorderThickness = new(1), BorderBrush = Brush("AAFFFFFF"), CornerRadius = new(13), Child = icon }, 6);
+        var arrow = Icon("\uE76C", 12); arrow.Foreground = Brush(color);
+        b.Content = Pair(Row(12, tile, Stack(2, Txt(text, 15, Ink, true), Txt(detail, 12, Muted))), arrow);
         return b;
     }
     private void LayoutHome(LauncherLayout sizing)
@@ -113,13 +117,14 @@ internal sealed partial class MinecraftLauncherView
         _heroInfo.MaxWidth = Math.Max(190, width * .48);
         _hero.Height = sizing.HeroHeight;
         _heroTitle.CharacterSpacing = -35;
-        if (_hero.Background is ImageBrush image) image.AlignmentX = width < 540 ? AlignmentX.Center : width < 690 ? AlignmentX.Right : AlignmentX.Center;
-        _hero.Children[0].Opacity = width < 690 ? 1 : .72;
+        _veil.Opacity = width < 690 ? 1 : .76;
+        _launch.Width = width < 570 ? 148 : width < 960 ? 176 : 195;
         _homeColumns.ColumnDefinitions[0].Width = new GridLength(1.47, GridUnitType.Star);
         _homeColumns.ColumnDefinitions[1].Width = vertical ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         var secondary = (FrameworkElement)_homeColumns.Children[1];
         Grid.SetRow(secondary, vertical ? 1 : 0); Grid.SetColumn(secondary, vertical ? 0 : 1);
         Grid.SetColumnSpan((FrameworkElement)_homeColumns.Children[0], vertical ? 2 : 1);
+        Grid.SetColumnSpan(secondary, vertical ? 2 : 1);
         _heroTitle.FontSize = Math.Clamp(width * .056, 33, 76);
     }
     private void ReloadLocal(string? selected)

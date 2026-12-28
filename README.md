@@ -49,7 +49,7 @@ dist/lyra-ext-minecraft.zip
 - `MinecraftLauncherView.cs`：原生窗口界面、导航、进度、取消和日志
 - `LauncherHome.cs`：启动、版本、加载器与实例；`LauncherContent.cs`：资源发现与本地内容
 - `LauncherSettings.cs`、`LauncherStorage.cs`：账号、启动选项、整合包导入与配置兼容
-- `Assets/Valley.png`：本地原创插图，制作脚本为 `tools/valley.py`，插件运行不依赖 Python
+- `LauncherMotion.cs`：浮岛视差、云层、花瓣、水流、按钮和页面过渡。`tools/morning.py` 生成分层插画，插件运行不依赖 Python。
 - `extension.json`：原生扩展清单，放到主程序 `extensions-native/minecraft/` 下
 
 启动核心采用 CmlLib.Core 4.1.0，已覆盖：
@@ -75,7 +75,9 @@ dist/lyra-ext-minecraft.zip
 - 本地内容元数据：模组名称、版本、作者、加载器；资源包/光影包描述与 pack_format
 - 启动已有实例时保留原加载器和创建时间，不再把实例元数据覆盖成 Vanilla
 
-## 0.5.0 使用说明
+## 0.6.0 使用说明
+
+右上角的动效按钮会记住选择。系统关闭动画时优先使用静态模式。首页场景在切换页面、横幅滚出视野、最小化或本窗口启动的游戏运行时停播，返回后恢复。升级时完整替换插件包，保留 `data/native/minecraft`。
 
 打开「MC」后，从「启动游戏」选择共享目录、游戏版本和加载器，按需查询具体加载器版本。可以只安装，不会自动启动游戏。要分开管理不同整合包的存档和模组，在「实例管理」里创建实例，或在「导入整合包」里选择本地文件、下载链接或 Modrinth 项目。返回首页选用实例后，资源发现、本地内容和启动都指向同一目录。
 

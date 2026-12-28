@@ -68,6 +68,7 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
     {
         if (_loaded || _disposed) return;
         _loaded = true;
+        ConnectMotion();
         _flush.Start();
         LayoutFor(ActualWidth, ActualHeight);
         Navigate(PageId.Home);
@@ -143,10 +144,10 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
     }
     private static Border Panel(UIElement child, double padding = 20) => Lift(new Border
     {
-        Background = Fade("DEFFFFFF", "9FF6FCFF", true), BorderBrush = Fade("FFFFFFFF", "93FFFFFF", true), BorderThickness = new Thickness(1.3),
+        Background = Fade("CFFFFFFF", "89F6FCFF", true), BorderBrush = Fade("FFFFFFFF", "BAFFFFFF", true), BorderThickness = new Thickness(1.5),
         CornerRadius = new CornerRadius(21), Padding = new Thickness(padding), Child = child
-    }, 7);
-    private static Button Btn(string text, Action click, bool primary = false, string? icon = null)
+    }, 13);
+    private Button Btn(string text, Action click, bool primary = false, string? icon = null)
     {
         var normal = primary ? (Microsoft.UI.Xaml.Media.Brush)Fade("0878B3", "3165CF") : Fade("ECFFFFFF", "AFE8F6FF", true);
         var button = new Button
@@ -163,6 +164,7 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
         button.Resources["ButtonForegroundPressed"] = button.Foreground;
         AutomationProperties.SetName(button, text);
         button.Click += (_, _) => click();
+        WireFeedback(button, primary);
         return primary ? Lift(button, 9) : button;
     }
     private static StackPanel Field(string title, Control control)
@@ -186,7 +188,7 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
         string mist = Path.Combine(Path.GetDirectoryName(_art)!, "Mist.jpg");
         if (File.Exists(mist)) root.Background = new ImageBrush { ImageSource = new BitmapImage(new Uri(mist)), Stretch = Stretch.Fill };
         var menu = Stack(7); menu.Padding = new Thickness(12, 21, 12, 16);
-        var mark = Lift(new Border { Background = Fade("63D4FA", "3778D9", true), Width = 38, Height = 38, CornerRadius = new(13), BorderThickness = new(1), BorderBrush = Brush("BBFFFFFF"), Child = new FontIcon { Glyph = "\uE809", FontSize = 22, Foreground = Brush("FFFFFF") } }, 8);
+        var mark = CubeMark();
         var name = Stack(0, Txt("璃鸢镜", 17, Ink, true), Txt("LYRA  /  MC", 10, Sky, true));
         _wideOnly.Add(name);
         var brand = Row(11, mark, name); brand.Margin = new Thickness(8, 0, 0, 26); menu.Children.Add(brand);
@@ -200,8 +202,10 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
             }
             var nav = Id(Btn(title, () => Navigate(page)), "Nav" + page, title);
             var label = new TextBlock { Text = title, FontSize = 14 }; _wideOnly.Add(label);
-            nav.Content = Row(13, Icon(glyph, 17), label);
-            nav.Padding = new Thickness(14, 11, 6, 11); nav.HorizontalAlignment = HorizontalAlignment.Stretch;
+            var marker = new Border { Width = 4, Height = 22, CornerRadius = new(2), Background = Fade("5DD4F7", "2460DC", true), Opacity = 0 };
+            _markers.Add(marker);
+            nav.Content = Row(11, marker, Icon(glyph, 17), label);
+            nav.Padding = new Thickness(3, 11, 6, 11); nav.HorizontalAlignment = HorizontalAlignment.Stretch;
             nav.HorizontalContentAlignment = HorizontalAlignment.Left;
             ToolTipService.SetToolTip(nav, title); _nav.Add(nav); menu.Children.Add(nav);
         }
@@ -214,7 +218,7 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
         account.Padding = new(12, 6, 12, 6); account.Background = Brush("BFFFFFFF");
         _targetButton = Id(Btn("切换实例", () => Navigate(PageId.Instances)), "ActiveInstance");
         _badge.MaxWidth = 185; _targetButton.Content = Row(8, Icon("\uE8B7"), One(_badge), Icon("\uE76C", 11));
-        _header = Pair(One(_heading), Row(12, _targetButton, account));
+        _header = Pair(One(_heading), Row(10, MotionSwitch(), _targetButton, account));
         body.Children.Add(_header);
         FrameworkElement[] pages = [ BuildHome(), BuildInstances(), BuildDiscoverPage(), BuildContentPage(), BuildImport(), BuildSettings(), BuildLogs() ];
         foreach (var page in pages) _pages.Children.Add(new ContentControl { Content = page, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed, IsTabStop = false });
@@ -239,7 +243,8 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
         bool small = rail < 100;
         _rail.Width = new GridLength(rail);
         foreach (var item in _wideOnly) item.Visibility = small ? Visibility.Collapsed : Visibility.Visible;
-        _targetButton.Visibility = width < 690 ? Visibility.Collapsed : Visibility.Visible;
+        _targetButton.Visibility = width < 835 ? Visibility.Collapsed : Visibility.Visible;
+        _motionLabel.Visibility = width < 730 ? Visibility.Collapsed : Visibility.Visible;
         _console.Height = Math.Max(340, height - 250);
         FitViewport(_scroll.ActualWidth);
     }
@@ -257,20 +262,24 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
     }
     private void Navigate(PageId page)
     {
+        var previous = _page;
         _page = page;
         _heading.Text = Sections[(int)page].title;
         for (int i = 0; i < _nav.Count; i++)
         {
             bool selected = i == (int)page;
             _pages.Children[i].Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
-            _nav[i].Background = selected ? Fade("FAFFFFFF", "C9DAF4FF") : Brush("00000000");
-            _nav[i].BorderBrush = Brush(selected ? "EBFFFFFF" : "00000000");
+            _nav[i].Background = selected ? Fade("FAFFFFFF", "E2C3EAFF") : Brush("00000000");
+            _nav[i].BorderBrush = Brush(selected ? "F9FFFFFF" : "00000000");
+            _markers[i].Opacity = selected ? 1 : 0;
             _nav[i].Foreground = Brush(selected ? Sky : "3A566F");
             _nav[i].FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
             _nav[i].Translation = new(0, 0, selected ? 6 : 0);
             _nav[i].Shadow = selected ? new ThemeShadow() : null;
         }
         _scroll.ChangeView(null, 0, null, true);
+        UpdateMotion();
+        if (previous != page) RevealPage(previous, page);
         if (page == PageId.Content) RefreshContent();
         if (page == PageId.Logs) Flush(_flush, EventArgs.Empty);
         UpdateActions();
@@ -329,6 +338,7 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
         _bar.Visibility = working ? Visibility.Visible : Visibility.Collapsed;
         _launch.IsEnabled = !Busy;
         _install.IsEnabled = !Busy && _active == null;
+        UpdateMotion();
     }
     private async Task Work(string caption, Func<CancellationToken, Task> job)
     {
@@ -376,6 +386,7 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
     {
         if (_disposed) return;
         _disposed = true; ++_contentRevision; ++_discoverRevision;
+        DisconnectMotion();
         _flush.Stop(); _flush.Tick -= Flush;
         _service.StatusChanged -= OnStatus; _service.ProgressChanged -= OnProgress;
         _service.LogReceived -= Append; _service.GameExited -= OnExit;

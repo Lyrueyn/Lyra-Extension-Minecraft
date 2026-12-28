@@ -15,6 +15,7 @@ internal static class LauncherStorage
         public string Version { get; set; } = "";
         public string? Instance { get; set; }
         public bool RestoreMicrosoft { get; set; } = true;
+        public bool MotionEnabled { get; set; } = true;
         public MinecraftLaunchOptions Options { get; set; } = new();
     }
     internal static Preferences ReadPreferences(string data, Action<string> warn)

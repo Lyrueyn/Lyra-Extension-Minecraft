@@ -1,9 +1,9 @@
-"""Spring archipelago — deterministic offline banner illustration (Pillow + NumPy)."""
+"""Spring archipelago — render parallax layers, leaving Morning.png untouched."""
 from pathlib import Path
 from math import hypot, sin, cos, pi
 from random import Random
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 W, H, SS = 2400, 780, 2
 R = Random(13473)
@@ -348,8 +348,13 @@ garden(1300,505,.23,.69)
 garden(2070,234,.25,.77)
 cloud(1080,473,203,38,.68)
 cloud(2313,459,139,52,.51)
+backdrop=page
+page=Image.new('RGBA',backdrop.size)
+brush=ImageDraw.Draw(page)
 garden(1766,423,.965,0,True)
-# Windblown petals, a few airborne birds, glints in the spray.
+# Translucent spray and petals must composite over, not cut holes in, the island.
+glints=Image.new('RGBA',page.size)
+brush=ImageDraw.Draw(glints)
 for _ in range(151):
     a,b=rnd(1200,2300),rnd(140,650)
     if 1630<a<1880 and 187<b<462:
@@ -359,19 +364,63 @@ for _ in range(151):
 for _ in range(143):
     a,b=rnd(1478,1567),rnd(489,779)
     rect(a,b,rnd(.6,3.7),rnd(1,7),(255,255,255,196))
+page.alpha_composite(glints)
+del glints
+brush=ImageDraw.Draw(backdrop,'RGBA')
 for a,b,r in [(1192,239,9),(1240,216,6),(1165,215,5),(2140,190,7),(2160,202,4)]:
     poly([(a-r,b-3),(a-r*.35,b-2),(a,b),(a+r*.56,b-4),(a+r,b-4),(a,b+3)],(72,144,167,197))
 
-# Mist softens the lower rocks and returns the left side to frosted white.
-final=np.asarray(page.resize((W,H),Image.Resampling.LANCZOS)).astype('f')
+# Grade both layers identically. Pillow downsamples RGBA in premultiplied space.
 mist=smooth((y-489+cloud_noise(12,9)*15+cloud_noise(47,25)*9)/314)
-final=final*(1-.88*mist[...,None])+tint(.88*mist,(229,249,255))
 mask=.10+.9*smooth((x-580)/811)
 wash=tint(np.ones_like(x),(237,249,253))-tint(haze(650,86,830,379),(14,6,1))
-final=final*mask[...,None]+wash*(1-mask[...,None])
-final+=tint(haze(1420,194,285,238),(12,9,3))
-final+=tint(haze(1510,515,118,123),(0,8,13))
-final+=tint(N.normal(0,.37,(H,W)).astype('f'),(1,1,1))
-out=Path(__file__).resolve().parents[1]/'Assets'/'Morning.png'
-out.parent.mkdir(exist_ok=True)
-bitmap(final).save(out,compress_level=8)
+light=tint(haze(1420,194,285,238),(12,9,3))+tint(haze(1510,515,118,123),(0,8,13))
+light+=N.normal(0,.37,(H,W)).astype('f')[...,None]
+
+
+def grade(layer):
+    rgb=np.asarray(layer.convert('RGB')).astype('f')
+    rgb=rgb*(1-.88*mist[...,None])+tint(.88*mist,(229,249,255))
+    return bitmap(rgb*mask[...,None]+wash*(1-mask[...,None])+light)
+
+
+out=Path(__file__).resolve().parents[1]/'Assets'
+out.mkdir(exist_ok=True)
+grade(backdrop.resize((W,H),Image.Resampling.LANCZOS)).save(out/'Sky.png',compress_level=8)
+model=page.resize((W,H),Image.Resampling.LANCZOS)
+island=grade(model)
+# Only the falls and suspended spray reach the lower edge. Fade to true zero
+# before the canvas ends so vertical parallax never exposes a cut-off edge.
+opacity=np.asarray(model.getchannel('A'))*(1-smooth((y-624)/144))
+island.putalpha(bitmap(opacity))
+island.paste((0,0,0,0),mask=bitmap((opacity<1)*255))
+island.save(out/'Island.png',compress_level=8)
+
+
+def drifting_cloud():
+    # A loose bank of voxel-shaped wisps with a luminous, soft lower veil.
+    w,h=800,220
+    rng=Random(1510)
+    field=Image.new('RGB',(w*SS,h*SS))
+    pen=ImageDraw.Draw(field,'RGBA')
+    for cx,baseline,rise,radius in [(235,143,52,137),(421,141,99,162),(568,146,51,113)]:
+        for _ in range(25):
+            u=rng.uniform(-1,1)
+            a=cx+u*radius
+            half=rng.uniform(15,49)
+            top=baseline-rise*(1-u*u)*rng.uniform(.45,1)
+            bottom=baseline+rng.uniform(0,10)
+            pen.rectangle(((a-half)*SS,top*SS,(a+half)*SS,bottom*SS),(255,255,255,12))
+            pen.rectangle(((a-half)*SS,top*SS,(a+half)*SS,(top+5)*SS),(255,255,255,18))
+    for _ in range(39):
+        a=rng.uniform(40,658)
+        b=rng.uniform(148,175)
+        pen.rectangle((a*SS,b*SS,min(760,a+rng.uniform(25,174))*SS,(b+rng.uniform(1,6))*SS),(255,255,255,27))
+    veil=field.getchannel('R').resize((w,h),Image.Resampling.LANCZOS)
+    veil=Image.blend(veil,veil.filter(ImageFilter.GaussianBlur(10)),.45)
+    sprite=Image.new('RGBA',(w,h),(250,254,255))
+    sprite.putalpha(veil)
+    return sprite
+
+
+drifting_cloud().save(out/'Cloud.png',compress_level=8)
