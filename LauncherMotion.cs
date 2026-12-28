@@ -59,9 +59,14 @@ internal sealed partial class MinecraftLauncherView
     }
     private void WindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
+        if (args.DidPositionChange || args.DidVisibilityChange || args.DidSizeChange || args.DidPresenterChange) ClearShortcutHover();
         if (args.DidPresenterChange || args.DidVisibilityChange || args.DidSizeChange) UpdateMotion();
     }
-    private void Scrolled(object? sender, ScrollViewerViewChangedEventArgs args) => UpdateMotion();
+    private void Scrolled(object? sender, ScrollViewerViewChangedEventArgs args)
+    {
+        ClearShortcutHover();
+        UpdateMotion();
+    }
     private void AnimationSettingChanged(UISettings sender, object args) => Ui(UpdateMotion);
     private void UnloadScene(object sender, RoutedEventArgs args)
     {

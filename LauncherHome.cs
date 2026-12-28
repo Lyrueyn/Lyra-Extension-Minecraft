@@ -80,10 +80,7 @@ internal sealed partial class MinecraftLauncherView
         _versionPanel = Stack(12, Split(Field("游戏版本", Id(_versions, "GameVersion")), Field("模组加载器", Id(_loaders, "Loader"))), _loaderLine, _versionInfo);
         var config = Panel(Stack(15, Pair(SectionLabel("游戏配置", "\uE9E9"), _refresh),
             Field("当前实例", Id(_targets, "Target")), _profileHint, _versionPanel));
-        var shortcuts = Panel(Stack(12, SectionLabel("快捷操作", "\uE945"),
-            Shortcut("新建独立实例", "隔离存档、模组和配置", "\uE710", "11876F", () => Navigate(PageId.Instances)),
-            Shortcut("导入整合包", "本地文件、链接或项目", "\uE8B7", "7956B9", () => Navigate(PageId.Packs)),
-            Shortcut("发现资源", "从 Modrinth 获取内容", "\uE721", Sky, () => Navigate(PageId.Discover))));
+        var shortcuts = BuildShortcuts();
         _homeColumns = Split(config, shortcuts);
         _homeColumns.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _homeColumns.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -94,19 +91,6 @@ internal sealed partial class MinecraftLauncherView
     {
         var icon = Icon(glyph, 18); icon.Foreground = Brush(Sky);
         var label = Row(9, icon, Txt(title, 18, Ink, true)); label.MinHeight = 37; return label;
-    }
-    private Button Shortcut(string text, string detail, string glyph, string color, Action action)
-    {
-        var b = Btn(text, action); b.Padding = new(14, 11, 14, 11);
-        var tint = color == Sky ? "D3EFFF" : color == "11876F" ? "CFF6EC" : "E9E0FF";
-        b.Background = Fade("ECFFFFFF", "BF" + tint);
-        b.BorderBrush = Fade("FFFFFFFF", "50" + color, true); b.CornerRadius = new(16); Lift(b, 7);
-        b.HorizontalContentAlignment = b.HorizontalAlignment = HorizontalAlignment.Stretch;
-        var icon = Icon(glyph, 19); icon.Foreground = Brush("FFFFFF");
-        var tile = Lift(new Border { Width = 41, Height = 41, Background = Fade(color == Sky ? "48C3F3" : color == "11876F" ? "51DAB5" : "B299FF",color,true), BorderThickness = new(1), BorderBrush = Brush("AAFFFFFF"), CornerRadius = new(13), Child = icon }, 6);
-        var arrow = Icon("\uE76C", 12); arrow.Foreground = Brush(color);
-        b.Content = Pair(Row(12, tile, Stack(2, Txt(text, 15, Ink, true), Txt(detail, 12, Muted))), arrow);
-        return b;
     }
     private void LayoutHome(LauncherLayout sizing)
     {

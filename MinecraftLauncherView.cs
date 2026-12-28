@@ -262,6 +262,7 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
     }
     private void Navigate(PageId page)
     {
+        ClearShortcutHover();
         var previous = _page;
         _page = page;
         _heading.Text = Sections[(int)page].title;
