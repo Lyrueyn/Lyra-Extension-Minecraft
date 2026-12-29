@@ -2,7 +2,7 @@
   "id": "minecraft",
   "name": "Minecraft 启动器",
   "navLabel": "MC",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Minecraft Java 版启动器 · 独立实例、加载器、整合包、Modrinth 资源与本地内容管理。",
   "entryAssembly": "LyraMinecraft.dll",
   "entryType": "LyraMinecraft.MinecraftNativeExtension",

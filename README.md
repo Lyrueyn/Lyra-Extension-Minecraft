@@ -45,6 +45,8 @@ dist/lyra-ext-minecraft.zip
 - `MinecraftContentService.cs`：本地 mods / resourcepacks / shaderpacks 列表、启用禁用、删除、哈希校验
 - `MinecraftContentMetadataService.cs`：读取 Fabric / Quilt / Forge / NeoForge 模组与资源包/光影包内部元数据
 - `ModrinthService.cs`：Modrinth 搜索、版本筛选、主文件下载、SHA-512 校验、必需依赖递归安装
+- `CurseForgeService.cs`：CurseForge 搜索、版本文件、必需依赖递归安装（默认公共 Curse.Tools 镜像，支持官方 API Key）
+- `ModDiscoveryService.cs`：把 Modrinth 与 CurseForge 统一为资源发现/版本查询/安装接口
 - `MinecraftModpackService.cs`：`.mrpack` 解析、加载器解析、文件下载、overrides / client-overrides 解压
 - `MinecraftLauncherView.cs`：原生窗口界面、导航、进度、取消和日志
 - `LauncherHome.cs`：启动、版本、加载器与实例；`LauncherContent.cs`：资源发现与本地内容
@@ -74,6 +76,12 @@ dist/lyra-ext-minecraft.zip
 - Modrinth 整合包：支持按项目 ID / slug / 网页地址选择最新兼容版本并导入
 - 本地内容元数据：模组名称、版本、作者、加载器；资源包/光影包描述与 pack_format
 - 启动已有实例时保留原加载器和创建时间，不再把实例元数据覆盖成 Vanilla
+- CurseForge 资源源：模组、资源包、光影包、整合包搜索与安装
+- CurseForge 整合包导入：读取 manifest.json、按 projectID/fileID 下载文件、解压 overrides
+
+## 0.8.0 使用说明
+
+资源发现右上方的来源下拉可以在 **Modrinth** 与 **CurseForge** 间切换。CurseForge 列表与版本查询通过公共镜像 `api.curse.tools`（无需 API Key）；设置环境变量 `CURSEFORGE_API_KEY` 或构造 `CurseForgeService(apiKey)` 时会改走官方 `api.curseforge.com`。整合包导入页新增「CurseForge 项目」模式，资源发现里的 CurseForge 整合包卡片也会自动跳到该模式。
 
 ## 0.7.0 使用说明
 
@@ -89,7 +97,7 @@ dist/lyra-ext-minecraft.zip
 
 - 支持离线账号、微软账号入口、原版安装、Java 自动获取、启动、日志
 - 支持 Fabric / Forge / NeoForge 安装；Quilt 已有代码但测试时 Quilt API 的 TLS 握手失败，需要在网络正常时再验一次
-- 整合包导入核心已接入；CurseForge 下载暂未接入
+- 整合包导入核心已接入：Modrinth 与 CurseForge 均支持
 
 已做的无界面验证：
 
@@ -105,6 +113,8 @@ dist/lyra-ext-minecraft.zip
 - 内容元数据：Fabric / Quilt / Forge 合成模组、资源包、光影包均解析出名称/版本/作者/描述
 - Modrinth 整合包项目查询与版本筛选：Fabulously Optimized 1.20.4 Fabric 找到 26 个版本；直接 InstallAsync 会被明确拒绝而不是把 .mrpack 丢进 mods
 - 启动已有 Fabric 实例时 `LaunchInstanceAsync` 的元数据保留逻辑通过测试
+- CurseForge 搜索 `sodium`、`Complementary` 光影、`Fresh Animations` 资源包；下载并校验 `sodium-fabric-0.5.8+mc1.20.4.jar` 成功
+- CurseForge 项目短名称解析：`fabulously-optimized` → 项目 ID `396246`，类型 modpack
 - 尚未用真实微软账号完成授权；Quilt 安装尚未在正常网络下确认
 
 ## 主程序集成
@@ -142,6 +152,21 @@ dist/lyra-ext-minecraft.zip
   - 传入 modpack 会明确报错，避免把 `.mrpack` 当模组下载；请改用下面的 `ImportFromModrinthAsync`
 - `GetProjectAsync(projectId, ct)`：查询项目信息（类型、标题、slug）
 
+### `CurseForgeService`
+
+- 构造函数 `CurseForgeService(string? apiKey = null)`：不传 key 时默认走公共 Curse.Tools 镜像；传 key 时走官方接口
+- `SearchAsync(query, projectType, gameVersion, loader, limit, offset, ct)`：projectType 支持 mod / resourcepack / shader / modpack
+- `GetProjectAsync(projectOrSlug, ct)`：支持数字 ID、slug、CurseForge 网页地址
+- `GetFilesAsync(projectId, gameVersion, loader, ct)` / `GetFileAsync(projectId, fileId, ct)`
+- `InstallAsync(gameDirectory, projectId, projectType, gameVersion, loader, ct)`：懒下载文件，校验 SHA-1/MD5，递归安装必需依赖
+
+### `ModDiscoveryService`
+
+- `SearchAsync(source, query, projectType, gameVersion, loader, limit, offset, ct)`
+- `GetVersionsAsync(source, projectId, kind, gameVersion, loader, ct)`
+- `InstallAsync(source, gameDirectory, projectId, projectType, gameVersion, loader, ct)`
+- `source`：`ModSource.Modrinth` 或 `ModSource.CurseForge`
+
 ### `MinecraftModpackService`
 
 - `ImportAsync(launcher, gameDirectory, mrpackPath, instanceName, progress, ct)`
@@ -152,6 +177,7 @@ dist/lyra-ext-minecraft.zip
   - 返回实例目录、目标版本、加载器版本、已下载文件数和解压数
 - `ImportFromUrlAsync(launcher, gameDirectory, url, instanceName, progress, ct)`：下载远程 `.mrpack` 后按同样流程导入
 - `ImportFromModrinthAsync(launcher, gameDirectory, projectOrUrl, gameVersion, loader, instanceName, progress, ct)`：按项目 ID / slug / Modrinth 网页地址选择最新兼容 `.mrpack` 并导入
+- `ImportFromCurseForgeAsync(launcher, gameDirectory, projectOrUrl, gameVersion, loader, instanceName, progress, ct)`：按项目 ID / slug / CurseForge 网页地址选择整合包，读取 `manifest.json` 下载文件并解压 overrides
 
 
 ## 许可证

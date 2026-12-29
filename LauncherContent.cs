@@ -17,7 +17,8 @@ internal sealed partial class MinecraftLauncherView
     private int _contentPage, _contentRevision;
     private string? _contentRoot;
 
-    private readonly ModrinthService _discoverService = new();
+    private readonly ModDiscoveryService _discoverService = new();
+    private ComboBox _discoverSource = null!;
     private ComboBox _discoverType = null!;
     private TextBox _discoverQuery = null!;
     private TextBlock _discoverContext = null!, _discoverCount = null!;
@@ -250,7 +251,9 @@ internal sealed partial class MinecraftLauncherView
     {
         _discoverType = Id(Choice("模组", "资源包", "光影包", "整合包"), "DiscoverKind", "资源类型");
         _discoverType.Width = 110;
-        _discoverQuery = Id(Entry("搜索项目名称或关键词"), "ModrinthQuery", "资源搜索");
+        _discoverSource = Id(Choice("Modrinth", "CurseForge"), "DiscoverSource", "资源来源");
+        _discoverSource.Width = 142;
+        _discoverQuery = Id(Entry("搜索项目名称或关键词"), "DiscoverQuery", "资源搜索");
         _discoverQuery.MaxLength = 200;
         _discoverContext = Id(Txt("", 13, ContentMuted), "DiscoverContext");
         _discoverCount = Id(Txt("", 14, ContentBlue, true), "DiscoverCount");
@@ -266,6 +269,7 @@ internal sealed partial class MinecraftLauncherView
             DiscoverSearch(0);
         };
         _discoverType.SelectionChanged += (_, _) => ResetDiscovery();
+        _discoverSource.SelectionChanged += (_, _) => ResetDiscovery();
         // TextChanged 也可能在推荐按钮已发起请求后才触发，不能作废刚提交的同一关键词。
         _discoverQuery.TextChanged += (_, _) =>
         {
@@ -273,7 +277,7 @@ internal sealed partial class MinecraftLauncherView
         };
         var popular = Id(Btn("浏览热门", () => DiscoverTerm(""), false, "\uE734"), "DiscoverPopular");
         var search = Id(Btn("搜索", () => DiscoverSearch(0), true, "\uE721"), "DiscoverSearch");
-        var source = WithArt("Discover", Stack(3, Txt("Modrinth", 20, Ink, true), _discoverContext), 52);
+        var source = WithArt("Discover", Stack(3, Row(8, Txt("资源发现", 20, Ink, true), _discoverSource), _discoverContext), 52);
         ResetDiscovery();
         return Stack(12,
             Panel(Stack(15, Pair(source, popular), Pair(_discoverQuery, Row(8, _discoverType, search))), 18),
@@ -284,6 +288,9 @@ internal sealed partial class MinecraftLauncherView
     {
         1 => "resourcepack", 2 => "shader", 3 => "modpack", _ => "mod"
     };
+
+    private ModSource DiscoverSource => _discoverSource.SelectedIndex == 1 ? ModSource.CurseForge : ModSource.Modrinth;
+    private string DiscoverSourceName => DiscoverSource == ModSource.CurseForge ? "CurseForge" : "Modrinth";
 
     private void DiscoverTerm(string term)
     {
@@ -335,8 +342,9 @@ internal sealed partial class MinecraftLauncherView
         string filter = DiscoverKind is "resourcepack" or "shader" ? "仅按游戏版本筛选"
             : LoaderKind != MinecraftLoaderKind.Vanilla ? LoaderKind.ToString()
             : DiscoverKind == "mod" ? "原版仅浏览，安装需加载器" : "全部加载器";
-        _discoverContext.Text = hasVersion ? $"Minecraft {version}  ·  {filter}" : "按游戏版本筛选兼容资源";
-        string key = hasVersion ? DiscoverKind : DiscoverKind + ":offline";
+        string sourceName = DiscoverSourceName;
+        _discoverContext.Text = hasVersion ? $"{sourceName}  ·  Minecraft {version}  ·  {filter}" : sourceName + " · 按游戏版本筛选兼容资源";
+        string key = sourceName + ":" + (hasVersion ? DiscoverKind : DiscoverKind + ":offline");
         if (_suggestedKind == key) return;
         _suggestedKind = key;
         var suggestions = SuggestedSearches(DiscoverKind);
@@ -349,6 +357,8 @@ internal sealed partial class MinecraftLauncherView
     {
         if (Busy || _disposed || page < 0) return;
         string version = GameVersion, query = _discoverQuery.Text.Trim(), kind = DiscoverKind;
+        var source = DiscoverSource;
+        string sourceName = DiscoverSourceName;
         if (string.IsNullOrWhiteSpace(version)) { Note("请先选择游戏版本，再搜索资源。", true); return; }
         var loader = LoaderKind;
         int revision = ++_discoverRevision;
@@ -359,13 +369,13 @@ internal sealed partial class MinecraftLauncherView
         _discoverCount.Text = $"正在查找{_discoverType.SelectedItem}…";
         ContentPager(_discoverBack, _discoverNext, false, false);
         _discoverRows.Children.Add(Id(new ProgressBar { IsIndeterminate = true, Foreground = Brush(Sky) }, "DiscoverProgress"));
-        await Work("正在搜索 Modrinth…", async ct =>
+        await Work($"正在搜索 {sourceName}…", async ct =>
         {
-            IReadOnlyList<ModrinthSearchHit> hits;
+            IReadOnlyList<DiscoveryHit> hits;
             try
             {
                 // 多取一项判断是否确有下一页，偏移仍按完整页长计算。
-                hits = await _discoverService.SearchAsync(query, kind, version, loader,
+                hits = await _discoverService.SearchAsync(source, query, kind, version, loader,
                     DiscoverPageSize + 1, page * DiscoverPageSize, ct);
                 ct.ThrowIfCancellationRequested();
             }
@@ -375,7 +385,7 @@ internal sealed partial class MinecraftLauncherView
                 _discoverRows.Children.Clear();
                 _discoverCount.Text = ct.IsCancellationRequested ? "搜索已取消" : ex is OperationCanceledException ? "搜索超时" : "搜索失败";
                 var retry = Id(Btn("重试", () => DiscoverSearch(page), true, "\uE72C"), "DiscoverRetry");
-                string reason = ct.IsCancellationRequested ? "可重新搜索本页。" : "无法获取 Modrinth 资源，请检查网络连接。";
+                string reason = ct.IsCancellationRequested ? "可重新搜索本页。" : $"无法获取 {sourceName} 资源，请检查网络连接。";
                 _discoverRows.Children.Add(Panel(Pair(Txt(reason, 13, ContentMuted), retry), 16));
                 throw; // Work 仍负责状态栏、日志与取消处理。
             }
@@ -395,11 +405,11 @@ internal sealed partial class MinecraftLauncherView
             }
             string title = query.Length == 0 ? $"热门{_discoverType.SelectedItem}" : "搜索结果";
             _discoverCount.Text = page > 0 || more ? $"{title}  ·  第 {page + 1} 页" : $"{title}  ·  {hits.Count} 项";
-            _discoverRows.Children.Add(ContentTiles(hits.Take(DiscoverPageSize).Select(hit => DiscoverCard(hit, kind, version, loader, revision))));
+            _discoverRows.Children.Add(ContentTiles(hits.Take(DiscoverPageSize).Select(hit => DiscoverCard(hit, source, kind, version, loader, revision))));
         });
     }
 
-    private Border DiscoverCard(ModrinthSearchHit hit, string kind, string version, MinecraftLoaderKind loader, int revision)
+    private Border DiscoverCard(DiscoveryHit hit, ModSource source, string kind, string version, MinecraftLoaderKind loader, int revision)
     {
         bool pack = kind == "modpack";
         var title = ContentLine(hit.Title, 2, 16, Ink, true);
@@ -413,7 +423,8 @@ internal sealed partial class MinecraftLauncherView
         if (kind == "mod" && loader == MinecraftLoaderKind.Vanilla) install.IsEnabled = false;
         if (!pack) ToolTipService.SetToolTip(install, "下载最新匹配版本及其必需依赖");
         var lead = new Border { Width = 48, Height = 48, CornerRadius = new(11), Background = Brush("D8F1FF"), Child = Prism(pack ? "Packs" : "Content", 36) };
-        if (Uri.TryCreate(hit.IconUrl, UriKind.Absolute, out var url) && url.Scheme == "https" && url.Host == "cdn.modrinth.com")
+        if (Uri.TryCreate(hit.IconUrl, UriKind.Absolute, out var url) && url.Scheme == "https" &&
+            (url.Host == "cdn.modrinth.com" || url.Host.EndsWith("forgecdn.net", StringComparison.OrdinalIgnoreCase)))
         {
             var image = new BitmapImage { DecodePixelWidth = 96 };
             image.ImageOpened += (_, _) => lead.Child = null;
@@ -436,8 +447,7 @@ internal sealed partial class MinecraftLauncherView
             }
             await Work("正在查询兼容版本…", async ct =>
             {
-                var matches = await _discoverService.GetVersionsAsync(hit.ProjectId, version, loader, ct,
-                    filterLoader: kind is "mod" or "modpack");
+                var matches = await _discoverService.GetVersionsAsync(source, hit.ProjectId, kind, version, loader, ct);
                 ct.ThrowIfCancellationRequested();
                 if (revision != _discoverRevision) return;
                 details.Visibility = Visibility.Visible;
@@ -450,14 +460,12 @@ internal sealed partial class MinecraftLauncherView
                 details.Children.Add(Txt($"Minecraft {version}  ·  匹配 {matches.Count} 个版本，按发布时间倒序显示最近 3 个", 12, ContentBlue));
                 foreach (var match in matches.Take(3))
                 {
-                    var file = match.Files.FirstOrDefault(f => f.Primary) ?? match.Files.FirstOrDefault();
                     string number = string.IsNullOrWhiteSpace(match.VersionNumber) ? match.Name : match.VersionNumber;
                     var facts = new List<string> { number };
                     if (match.Loaders.Count > 0) facts.Add(string.Join(" / ", match.Loaders));
-                    if (match.DatePublished != default) facts.Add(match.DatePublished.ToString("yyyy-MM-dd"));
-                    if (file != null) facts.Add(ContentSize(file.Size));
-                    int required = match.Dependencies.Count(d => d.DependencyType == "required");
-                    if (required > 0) facts.Add($"{required} 个必需依赖");
+                    if (match.Published != default) facts.Add(match.Published.ToString("yyyy-MM-dd"));
+                    if (match.FileSize > 0) facts.Add(ContentSize(match.FileSize));
+                    if (match.RequiredDependencies > 0) facts.Add($"{match.RequiredDependencies} 个必需依赖");
                     details.Children.Add(ContentLine(string.Join("  ·  ", facts), 2));
                 }
             });
@@ -466,7 +474,7 @@ internal sealed partial class MinecraftLauncherView
         async void Install()
         {
             if (Busy || revision != _discoverRevision) return;
-            if (pack) { PreparePack(hit.ProjectId); return; }
+            if (pack) { PreparePack(hit.ProjectId, source); return; }
             if (string.IsNullOrWhiteSpace(GameVersion) || version != GameVersion || loader != LoaderKind)
             {
                 ResetDiscovery();
@@ -479,7 +487,7 @@ internal sealed partial class MinecraftLauncherView
                 if (string.IsNullOrWhiteSpace(root)) throw new InvalidOperationException("请先选择游戏目录。");
                 try
                 {
-                    var result = await Task.Run(() => _discoverService.InstallAsync(root, hit.ProjectId, kind, version, loader, ct), ct);
+                    var result = await Task.Run(() => _discoverService.InstallAsync(source, root, hit.ProjectId, kind, version, loader, ct), ct);
                     ct.ThrowIfCancellationRequested();
                     string message = $"已下载 {result.Title} {result.VersionNumber}  ·  处理依赖 {result.InstalledDependencies} 项";
                     Note(message);

@@ -12,7 +12,7 @@ internal sealed partial class MinecraftLauncherView
     private readonly CheckBox _full = new() { Content = "全屏启动" };
     private readonly TextBlock _accountLabel = Txt("", 17, Ink, true);
     private Button _auth = null!;
-    private readonly ComboBox _packType = Choice("本地文件", "下载链接", "Modrinth 项目");
+    private readonly ComboBox _packType = Choice("本地文件", "下载链接", "Modrinth 项目", "CurseForge 项目");
     private readonly TextBox _packSource = Entry(), _packName = Entry("新实例名称");
     private readonly CheckBox _matchPack = new() { Content = "只选择与当前游戏版本和加载器匹配的整合包" };
     private bool Persist()
@@ -170,9 +170,14 @@ internal sealed partial class MinecraftLauncherView
             _packSource.Text = "";
             int mode = _packType.SelectedIndex;
             browse.Visibility = mode == 0 ? Visibility.Visible : Visibility.Collapsed;
-            _matchPack.Visibility = mode == 2 ? Visibility.Visible : Visibility.Collapsed;
-            _packSource.PlaceholderText = mode switch { 0 => "选择本地 .mrpack 文件", 1 => "https://…/pack.mrpack", _ => "输入 Modrinth 项目 ID、短名称或网页地址" };
-            hint.Text = mode == 2 ? "自动选取最新的兼容版本，安装到一个新实例。" : "支持 Modrinth 格式的 .mrpack 整合包，会自动安装所需版本和加载器。";
+            _matchPack.Visibility = mode >= 2 ? Visibility.Visible : Visibility.Collapsed;
+            _packSource.PlaceholderText = mode switch { 0 => "选择本地 .mrpack 文件", 1 => "https://…/pack.mrpack", 2 => "输入 Modrinth 项目 ID、短名称或网页地址", _ => "输入 CurseForge 项目 ID、短名称或网页地址" };
+            hint.Text = mode switch
+            {
+                2 => "自动选取最新的兼容 Modrinth 版本，安装到一个新实例。",
+                3 => "自动选取最新的兼容 CurseForge 版本，按 manifest 下载文件并解压 overrides。",
+                _ => "支持 Modrinth 格式的 .mrpack 整合包，会自动安装所需版本和加载器。",
+            };
         }
         _packType.SelectionChanged += (_, _) => Mode(); Mode();
         return Stack(14, Panel(Stack(18, WithArt("Packs", SectionText("创建整合包实例", "将模组和配置安装到单独的游戏目录。"), 64),
@@ -180,9 +185,9 @@ internal sealed partial class MinecraftLauncherView
             Field("实例名称", Id(_packName, "PackName")),
             Pair(Txt("仅导入可信来源的内容，不会覆盖同名实例。", 13, Muted), Id(Btn("开始导入", ImportPack, true, "\uE896"), "ImportPack")))));
     }
-    private void PreparePack(string projectId)
+    private void PreparePack(string projectId, ModSource source = ModSource.Modrinth)
     {
-        _packType.SelectedIndex = 2; _matchPack.IsChecked = true;
+        _packType.SelectedIndex = source == ModSource.CurseForge ? 3 : 2; _matchPack.IsChecked = true;
         _packSource.Text = projectId; _packName.Text = ""; Navigate(PageId.Packs);
     }
     private async void ImportPack() => await Work("正在准备整合包…", async ct =>
@@ -193,14 +198,15 @@ internal sealed partial class MinecraftLauncherView
         int mode = _packType.SelectedIndex;
         bool filter = _matchPack.IsChecked == true;
         string version = GameVersion; var loader = LoaderKind;
-        if (mode == 2 && filter && version.Length == 0) throw new ArgumentException("请先在启动页选择游戏版本，或取消按版本匹配。");
+        if (mode >= 2 && filter && version.Length == 0) throw new ArgumentException("请先在启动页选择游戏版本，或取消按版本匹配。");
         var packs = new MinecraftModpackService();
         var progress = new Progress<ModpackProgress>(p => { if (!ct.IsCancellationRequested) OnProgress(p.Ratio, p.Stage + " · " + p.Detail); });
         var result = await Task.Run(() => mode switch
         {
             0 => packs.ImportAsync(_service, root, source, name, progress, ct),
             1 => packs.ImportFromUrlAsync(_service, root, source, name, progress, ct),
-            _ => packs.ImportFromModrinthAsync(_service, root, source, filter ? version : null, filter ? loader : null, name, progress, ct)
+            2 => packs.ImportFromModrinthAsync(_service, root, source, filter ? version : null, filter ? loader : null, name, progress, ct),
+            _ => packs.ImportFromCurseForgeAsync(_service, root, source, filter ? version : null, filter ? loader : null, name, progress, ct)
         }, ct);
         if (_disposed) return;
         ReloadLocal(result.InstanceName); Persist(); _ = RefreshVersions(false); Navigate(PageId.Home);

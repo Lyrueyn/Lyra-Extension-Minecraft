@@ -184,6 +184,115 @@ public sealed class MinecraftModpackService
         }
     }
 
+    /// <summary>从 CurseForge 项目（ID / slug / 网页地址）选择兼容的整合包 zip 并导入。</summary>
+    public async Task<ModpackImportResult> ImportFromCurseForgeAsync(MinecraftLauncherService launcher,
+        string gameDirectory, string projectOrUrl, string? gameVersion = null,
+        MinecraftLoaderKind? loader = null, string? instanceName = null,
+        IProgress<ModpackProgress>? progress = null, CancellationToken ct = default)
+    {
+        var cf = new CurseForgeService();
+        progress?.Report(new ModpackProgress("查询 CurseForge 整合包", 0, projectOrUrl));
+        var project = await cf.GetProjectAsync(projectOrUrl, ct)
+            ?? throw new InvalidOperationException("没有找到 CurseForge 项目：" + projectOrUrl);
+        if (!string.Equals(project.ProjectType, "modpack", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(project.Title + " 不是整合包项目（类型：" + project.ProjectType + "）。");
+        bool filterLoader = loader.HasValue && loader.Value != MinecraftLoaderKind.Vanilla;
+        var files = await cf.GetFilesAsync(project.Id, gameVersion ?? "", loader ?? MinecraftLoaderKind.Vanilla,
+            ct, filterLoader);
+        if (files.Count == 0) throw new InvalidOperationException("没有找到符合条件的 CurseForge 整合包版本：" + project.Title);
+        var packFile = files.FirstOrDefault(f => f.ReleaseType == 1) ?? files[0];
+        string temp = Path.Combine(Path.GetTempPath(), "lyra_curseforge_" + Guid.NewGuid().ToString("N") + ".zip");
+        try
+        {
+            progress?.Report(new ModpackProgress("下载整合包", 0, project.Title + " " + packFile.DisplayName));
+            await cf.DownloadFileAsync(packFile, temp, ct);
+            progress?.Report(new ModpackProgress("下载整合包", 1, project.Title + " " + packFile.DisplayName));
+            using var archive = ZipFile.OpenRead(temp);
+            var manifestEntry = archive.GetEntry("manifest.json")
+                ?? throw new InvalidDataException("不是有效的 CurseForge 整合包：缺少 manifest.json");
+            using var stream = manifestEntry.Open();
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+            var root = doc.RootElement;
+            string packName = GetString(root, "name");
+            if (string.IsNullOrWhiteSpace(packName)) packName = project.Title;
+            if (!root.TryGetProperty("minecraft", out var minecraft) || minecraft.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("CurseForge 整合包缺少 minecraft 信息。");
+            string mcVersion = GetString(minecraft, "version");
+            if (string.IsNullOrWhiteSpace(mcVersion)) throw new InvalidDataException("CurseForge 整合包没有声明 Minecraft 版本。");
+            MinecraftLoaderKind packLoader = MinecraftLoaderKind.Vanilla;
+            string loaderVersion = "";
+            if (minecraft.TryGetProperty("modLoaders", out var ml) && ml.ValueKind == JsonValueKind.Array)
+            {
+                string loaderId = "";
+                foreach (var m in ml.EnumerateArray())
+                {
+                    string id = GetString(m, "id");
+                    if (id.Length == 0) continue;
+                    if (m.TryGetProperty("primary", out var prim) && prim.ValueKind == JsonValueKind.True) { loaderId = id; break; }
+                    if (loaderId.Length == 0) loaderId = id;
+                }
+                int dash = loaderId.IndexOf('-');
+                string kind = dash > 0 ? loaderId[..dash] : loaderId;
+                loaderVersion = dash > 0 ? loaderId[(dash + 1)..] : "";
+                packLoader = kind.ToLowerInvariant() switch
+                {
+                    "fabric" => MinecraftLoaderKind.Fabric,
+                    "quilt" => MinecraftLoaderKind.Quilt,
+                    "forge" => MinecraftLoaderKind.Forge,
+                    "neoforge" => MinecraftLoaderKind.NeoForge,
+                    _ => MinecraftLoaderKind.Vanilla,
+                };
+            }
+            string safeName = MinecraftLauncherService.SanitizeInstanceName(instanceName ?? packName);
+            string instanceDir = MinecraftLauncherService.GetInstanceDirectory(gameDirectory, safeName);
+            if (Directory.Exists(instanceDir) && Directory.EnumerateFileSystemEntries(instanceDir).Any())
+                throw new InvalidOperationException("实例已存在且不是空目录：" + safeName);
+
+            progress?.Report(new ModpackProgress("准备加载器", 0, packLoader + (loaderVersion.Length == 0 ? "" : " " + loaderVersion)));
+            string targetVersion = await launcher.InstallAndLaunchAsync(gameDirectory, mcVersion, "Player", 2048,
+                ct, packLoader, launch: false, instanceName: safeName,
+                loaderVersion: string.IsNullOrWhiteSpace(loaderVersion) ? null : loaderVersion);
+            instanceDir = MinecraftLauncherService.GetInstanceDirectory(gameDirectory, safeName);
+
+            var manifestFiles = root.TryGetProperty("files", out var farr) && farr.ValueKind == JsonValueKind.Array
+                ? farr.EnumerateArray().ToList() : new List<JsonElement>();
+            int downloaded = 0;
+            for (int i = 0; i < manifestFiles.Count; i++)
+            {
+                var f = manifestFiles[i];
+                string projectId = GetString(f, "projectID");
+                string fileId = GetString(f, "fileID");
+                if (projectId.Length == 0 || fileId.Length == 0) continue;
+                var file = await cf.GetFileAsync(projectId, fileId, ct)
+                    ?? throw new InvalidDataException("CurseForge 文件不存在：" + projectId + "/" + fileId);
+                var pInfo = await cf.GetProjectAsync(projectId, ct);
+                string folder = pInfo?.ProjectType switch
+                {
+                    "resourcepack" => "resourcepacks",
+                    "shader" => "shaderpacks",
+                    _ => "mods",
+                };
+                string filename = Path.GetFileName(file.FileName);
+                if (string.IsNullOrWhiteSpace(filename)) throw new InvalidDataException("CurseForge 模组文件名为空。");
+                string target = SafeCombine(instanceDir, folder + "/" + filename);
+                await cf.DownloadFileAsync(file, target, ct);
+                downloaded++;
+                progress?.Report(new ModpackProgress("下载模组文件", manifestFiles.Count > 0 ? (i + 1.0) / manifestFiles.Count : 1,
+                    Path.GetFileName(file.FileName)));
+            }
+            string overrideFolder = GetString(root, "overrides");
+            if (string.IsNullOrWhiteSpace(overrideFolder)) overrideFolder = "overrides";
+            int overrides = ExtractOverrides(archive, instanceDir, overrideFolder.TrimEnd('/'));
+            progress?.Report(new ModpackProgress("完成", 1, packName));
+            return new ModpackImportResult(safeName, instanceDir, mcVersion, packLoader.ToString(), loaderVersion,
+                targetVersion, downloaded, overrides);
+        }
+        finally
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+        }
+    }
+
     private static int ExtractOverrides(ZipArchive archive, string instanceDir, string prefix)
     {
         int count = 0;
@@ -246,6 +355,14 @@ public sealed class MinecraftModpackService
         throw new IOException("下载失败：" + Path.GetFileName(target), last);
     }
 
-    private static string GetString(JsonElement el, string name) =>
-        el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+    private static string GetString(JsonElement el, string name)
+    {
+        if (!el.TryGetProperty(name, out var v)) return "";
+        return v.ValueKind switch
+        {
+            JsonValueKind.String => v.GetString() ?? "",
+            JsonValueKind.Number => v.GetRawText(),
+            _ => "",
+        };
+    }
 }
