@@ -22,6 +22,8 @@ public sealed record CurseForgeProjectInfo(
 public sealed record CurseForgeInstallResult(
     string ProjectId, string Title, string VersionNumber, string TargetPath, int InstalledDependencies);
 
+public sealed record CurseForgeFingerprintMatch(string ProjectId, CurseForgeFileInfo File);
+
 /// <summary>
 /// CurseForge 内容源。默认走公开 Curse.Tools 镜像（不需要 API Key）；
 /// 传入 CurseForge 官方 API Key 时改走 api.curseforge.com 官方端点。
@@ -166,6 +168,86 @@ public sealed class CurseForgeService
         if (doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
             return ReadFile(data);
         return null;
+    }
+
+    /// <summary>CurseForge 指纹：去掉 TAB/LF/CR/空格后按 MurmurHash2（seed=1，小端）计算。</summary>
+    public static uint ComputeFingerprint(string path)
+    {
+        byte[] raw = File.ReadAllBytes(path);
+        byte[] data = new byte[raw.Length];
+        int len = 0;
+        foreach (byte b in raw)
+            if (b != 0x09 && b != 0x0A && b != 0x0D && b != 0x20) data[len++] = b;
+        const uint m = 0x5bd1e995;
+        const int r = 24;
+        uint h = unchecked(1u ^ (uint)len);
+        int i = 0;
+        unchecked
+        {
+            while (len - i >= 4)
+            {
+                uint k = (uint)(data[i] | data[i + 1] << 8 | data[i + 2] << 16 | data[i + 3] << 24);
+                k *= m; k ^= k >> r; k *= m;
+                h *= m; h ^= k;
+                i += 4;
+            }
+            switch (len - i)
+            {
+                case 3: h ^= (uint)data[i + 2] << 16; goto case 2;
+                case 2: h ^= (uint)data[i + 1] << 8; goto case 1;
+                case 1: h ^= data[i]; h *= m; break;
+            }
+            h ^= h >> 13; h *= m; h ^= h >> 15;
+        }
+        return h;
+    }
+
+    /// <summary>用官方 CurseForge 指纹接口精确识别本地文件（只发送 32 位指纹，不上传文件内容）。</summary>
+    public async Task<IReadOnlyDictionary<uint, CurseForgeFingerprintMatch>> MatchFingerprintsAsync(
+        IReadOnlyCollection<uint> fingerprints, CancellationToken ct = default)
+    {
+        var result = new Dictionary<uint, CurseForgeFingerprintMatch>();
+        if (fingerprints.Count == 0) return result;
+        string body = JsonSerializer.Serialize(new { fingerprints });
+        Exception? last = null;
+        for (int attempt = 1; attempt <= 3; attempt++)
+        {
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, _baseUrl + "/fingerprints/432")
+                {
+                    Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
+                };
+                using var response = await _http.SendAsync(request, ct);
+                response.EnsureSuccessStatusCode();
+                using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+                if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+                    return result;
+                var matches = data.TryGetProperty("exactMatches", out var em) && em.ValueKind == JsonValueKind.Array
+                    ? em.EnumerateArray().ToList() : new List<JsonElement>();
+                var fps = data.TryGetProperty("exactFingerprints", out var ef) && ef.ValueKind == JsonValueKind.Array
+                    ? ef.EnumerateArray().ToList() : new List<JsonElement>();
+                int count = Math.Min(matches.Count, fps.Count);
+                for (int i = 0; i < count; i++)
+                {
+                    if (!fps[i].TryGetUInt32(out uint fp)) continue;
+                    var m = matches[i];
+                    if (!m.TryGetProperty("file", out var f) || f.ValueKind != JsonValueKind.Object) continue;
+                    var file = ReadFile(f);
+                    if (file == null) continue;
+                    string pid = GetString(m, "id");
+                    if (pid.Length == 0) pid = file.ProjectId;
+                    result[fp] = new CurseForgeFingerprintMatch(pid, file);
+                }
+                return result;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                last = ex;
+                if (attempt < 3) await Task.Delay(700 * attempt, ct);
+            }
+        }
+        throw new HttpRequestException("CurseForge 指纹查询失败：" + last?.Message, last);
     }
 
     public async Task<CurseForgeInstallResult> InstallAsync(string gameDirectory, string projectId,

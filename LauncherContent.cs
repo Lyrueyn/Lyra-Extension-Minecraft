@@ -216,7 +216,7 @@ internal sealed partial class MinecraftLauncherView
             if (r.Updates.Count == 0)
             {
                 string hint = r.CheckedFiles == 0 ? "当前目录没有已启用的 .jar 模组。"
-                    : r.MatchedFiles == 0 ? "这些模组未在 Modrinth 找到匹配版本；CurseForge 模组暂不参与自动更新。"
+                    : r.MatchedFiles == 0 ? "这些模组未在 Modrinth 或 CurseForge 找到匹配版本。"
                     : $"已检查 {r.CheckedFiles} 个模组，均为最新兼容版本。";
                 Note(hint);
                 return;
