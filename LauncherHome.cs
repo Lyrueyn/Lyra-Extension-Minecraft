@@ -8,6 +8,7 @@ namespace LyraMinecraft;
 internal sealed partial class MinecraftLauncherView
 {
     private readonly ComboBox _versions = Choice(), _loaders = Choice("原版", "Fabric", "Quilt", "Forge", "NeoForge"), _builds = Choice("自动选择"), _targets = Choice();
+    private readonly ComboBox _newVersion = Choice(), _newLoader = Choice("原版", "Fabric", "Quilt", "Forge", "NeoForge"), _newBuild = Choice("自动选择");
     private readonly TextBox _newName = Entry("例如：星河生存");
     private readonly TextBlock _heroInfo = Txt("", 13, "285274", true), _versionInfo = Txt("", 13, Muted), _profileHint = Txt("", 13, Muted);
     private readonly TextBlock _heroVersion = Txt("", 13, Sky, true), _heroLoader = Txt("", 13, "246D62", true);
@@ -19,7 +20,8 @@ internal sealed partial class MinecraftLauncherView
     private StackPanel _heroCaption = null!;
     private readonly TextBlock _heroTitle = Txt("Minecraft", 44, Ink, true);
     private Grid _homeColumns = null!;
-    private FrameworkElement _versionPanel = null!, _loaderLine = null!;
+    private FrameworkElement _versionPanel = null!, _loaderLine = null!, _newLoaderLine = null!;
+    private bool _syncNew;
     private TextBlock _creation = null!;
     private Button _launch = null!, _install = null!, _refresh = null!;
     private IReadOnlyList<MinecraftInstanceInfo> _instances = [];
@@ -185,6 +187,8 @@ internal sealed partial class MinecraftLauncherView
     }
     private void PopulateVersions(IReadOnlyList<MinecraftVersionInfo> list)
     {
+        string priorNew = _newVersion.SelectedIndex >= 0 && _newVersion.SelectedIndex < _versionNames.Count
+            ? _versionNames[_newVersion.SelectedIndex] : "";
         var names = list.Select(x => x.Name).Distinct().ToList();
         if (!string.IsNullOrEmpty(_prefs.Version) && !names.Contains(_prefs.Version)) names.Insert(0, _prefs.Version);
         var installed = list.Where(x => x.Installed).Select(x => x.Name).ToHashSet();
@@ -197,6 +201,16 @@ internal sealed partial class MinecraftLauncherView
             _prefs.Version = names[_versions.SelectedIndex];
         }
         _sync = false;
+        _syncNew = true;
+        _newVersion.ItemsSource = _versions.ItemsSource;
+        if (names.Count > 0)
+        {
+            int newIndex = names.IndexOf(priorNew);
+            if (newIndex < 0) newIndex = Math.Max(0, names.IndexOf(_prefs.Version));
+            _newVersion.SelectedIndex = newIndex;
+        }
+        _syncNew = false;
+        UpdateNewSummary();
         _versionInfo.Text = $"{names.Count} 个版本   ·   本地 {installed.Count} 个   ·   启动时自动补齐缺失文件";
     }
     private void SelectTarget(MinecraftInstanceInfo? item)
@@ -256,10 +270,85 @@ internal sealed partial class MinecraftLauncherView
     private FrameworkElement BuildInstances()
     {
         _creation = Txt("", 13, Muted);
-        return Stack(16, Panel(Stack(14, Pair(WithArt("Instances", SectionText("新建独立实例（版本隔离）", "每个实例的存档、模组、资源包、光影包与配置互不影响；只有 assets、libraries、versions、Java 共享。"), 58), Btn("配置版本", () => Activate(null))), _creation,
-            Pair(Id(_newName, "NewName", "实例名称"), Btn("创建并安装", () => Launch(false, _newName.Text.Trim()), true, "\uE710")),
+        _newVersion.PlaceholderText = "读取版本中…";
+        _newVersion.SelectionChanged += (_, _) =>
+        {
+            if (_syncNew) return;
+            ResetNewBuilds();
+            UpdateNewSummary();
+        };
+        _newLoader.SelectionChanged += (_, _) =>
+        {
+            if (_newLoaderLine == null) return;
+            ResetNewBuilds();
+            UpdateNewSummary();
+        };
+        _newBuild.SelectionChanged += (_, _) => { if (_newLoaderLine != null) UpdateNewSummary(); };
+        var queryNew = Btn("查询版本", () => _ = QueryNewLoaderVersions(), false, "\uE721");
+        _newLoaderLine = Pair(Field("加载器版本", Id(_newBuild, "NewLoaderVersion")), queryNew);
+        var selectors = Split(
+            Field("Minecraft 版本", Id(_newVersion, "NewVersion")),
+            Field("模组加载器", Id(_newLoader, "NewLoader")));
+        UpdateNewSummary();
+        return Stack(16, Panel(Stack(14, WithArt("Instances", SectionText("新建独立实例（版本隔离）", "每个实例的存档、模组、资源包、光影包与配置互不影响；只有 assets、libraries、versions、Java 共享。"), 58),
+            _creation, selectors, _newLoaderLine,
+            Pair(Field("实例名称", Id(_newName, "NewName")), Btn("创建并安装", () => Launch(false, _newName.Text.Trim()), true, "\uE710")),
             Pair(Txt("已有整合包？可以直接导入为新实例。", 13, Muted), Btn("导入整合包", () => Navigate(PageId.Packs), false, "\uE896")))),
             Pair(Txt("我的实例（已开启版本隔离）", 18, Ink, true), Btn("重新扫描", () => { ReloadLocal(_prefs.Instance); _ = RefreshVersions(false); }, false, "\uE72C")), _instanceList);
+    }
+
+    private string NewVersionName => _newVersion.SelectedIndex >= 0 && _newVersion.SelectedIndex < _versionNames.Count
+        ? _versionNames[_newVersion.SelectedIndex] : "";
+    private string? NewSelectedBuild => _newBuild.SelectedIndex > 0
+        ? _newBuild.SelectedItem?.ToString()?.Split(' ')[0] : null;
+
+    private void ResetNewBuilds()
+    {
+        _newBuild.Items.Clear();
+        _newBuild.Items.Add("自动选择");
+        _newBuild.SelectedIndex = 0;
+        if (_newLoaderLine != null)
+            _newLoaderLine.Visibility = _newLoader.SelectedIndex > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateNewSummary()
+    {
+        if (_newLoaderLine == null) return;
+        _newLoaderLine.Visibility = _newLoader.SelectedIndex > 0 ? Visibility.Visible : Visibility.Collapsed;
+        string version = NewVersionName;
+        string loader = LoaderText((MinecraftLoaderKind)Math.Max(0, _newLoader.SelectedIndex));
+        string build = NewSelectedBuild is { Length: > 0 } b ? $" {b}" : "";
+        _creation.Text = version.Length == 0
+            ? "等待版本列表加载，然后在本页选择 Minecraft 版本、加载器和实例名称。"
+            : $"当前选择：{version}  ·  {loader}{build}  ·  创建后自动开启版本隔离。";
+    }
+
+    private async Task QueryNewLoaderVersions()
+    {
+        if (Busy) return;
+        var type = (MinecraftLoaderKind)Math.Max(0, _newLoader.SelectedIndex);
+        string version = NewVersionName;
+        if (version.Length == 0) { Note("请先选择新实例的 Minecraft 版本。", true); return; }
+        if (type == MinecraftLoaderKind.Vanilla) { Note("原版不需要选择加载器版本。"); return; }
+        await Work("正在查询加载器版本…", async ct =>
+        {
+            var list = await _service.GetLoaderVersionsAsync(type, version, ct);
+            ct.ThrowIfCancellationRequested();
+            if (_disposed || type != (MinecraftLoaderKind)_newLoader.SelectedIndex || version != NewVersionName) return;
+            string previous = NewSelectedBuild ?? "";
+            _newBuild.Items.Clear();
+            _newBuild.Items.Add("自动选择");
+            int restore = 0, index = 1;
+            foreach (var item in list)
+            {
+                _newBuild.Items.Add(item.Version + "   ·   " + (item.Channel == "stable" ? "稳定版" : item.Channel));
+                if (item.Version == previous) restore = index;
+                index++;
+            }
+            _newBuild.SelectedIndex = restore;
+            UpdateNewSummary();
+            Note(list.Count == 0 ? "没有匹配的加载器版本" : $"找到 {list.Count} 个 {type} 版本，可在新实例页面指定。");
+        });
     }
     private void Activate(MinecraftInstanceInfo? item)
     {
@@ -297,13 +386,32 @@ internal sealed partial class MinecraftLauncherView
         var instance = create == null ? _active : null;
         if (create != null) CheckNewName(root, create);
         var name = _service.MicrosoftAccountName ?? _prefs.Username;
-        string version = instance?.Version ?? _prefs.Version;
-        if (version.Length == 0) throw new InvalidOperationException("请先在共享目录中刷新并选择版本。 ");
+        string version;
+        MinecraftLoaderKind loader;
+        string? build;
+        if (create != null)
+        {
+            version = NewVersionName;
+            if (version.Length == 0) throw new InvalidOperationException("请先在新建实例页面选择 Minecraft 版本。");
+            loader = (MinecraftLoaderKind)Math.Max(0, _newLoader.SelectedIndex);
+            build = NewSelectedBuild;
+        }
+        else if (instance != null)
+        {
+            version = instance.Version;
+            loader = Enum.TryParse<MinecraftLoaderKind>(instance.Loader, true, out var il) ? il : MinecraftLoaderKind.Vanilla;
+            build = null;
+        }
+        else
+        {
+            version = _prefs.Version;
+            loader = (MinecraftLoaderKind)_prefs.LoaderIndex;
+            build = SelectedBuild;
+        }
+        if (version.Length == 0) throw new InvalidOperationException("请先选择游戏版本。");
         if (Path.GetFileName(version) != version || version is "." or "..") throw new InvalidDataException("版本标识无效。");
-        var loader = (MinecraftLoaderKind)_prefs.LoaderIndex;
         if (instance == null && loader != MinecraftLoaderKind.Vanilla && BaseVersion(root, version) is { } baseId && version != baseId)
             throw new InvalidOperationException("这是已安装的自定义版本。直接运行请选择“原版”，另装加载器请先选择基础版本 " + baseId + "。");
-        var build = SelectedBuild;
         Persist();
         var installed = await Task.Run(() => instance != null
             ? _service.LaunchInstanceAsync(root, instance.Name, name, _prefs.MemoryMb, ct, _prefs.Options)
