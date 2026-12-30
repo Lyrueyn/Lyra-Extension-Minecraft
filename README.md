@@ -85,9 +85,19 @@ dist/lyra-ext-minecraft.zip
 
 资源发现右上方的来源下拉可以在 **Modrinth** 与 **CurseForge** 间切换。CurseForge 列表与版本查询通过公共镜像 `api.curse.tools`（无需 API Key）；设置环境变量 `CURSEFORGE_API_KEY` 或构造 `CurseForgeService(apiKey)` 时会改走官方 `api.curseforge.com`。整合包导入页新增「CurseForge 项目」模式，资源发现里的 CurseForge 整合包卡片也会自动跳到该模式。
 
-## 0.11.0 使用说明
+## 0.12.0 使用说明
 
 本地内容页（模组 / 资源包 / 光影包）的「检查更新」按钮：先选择当前游戏版本（模组还需选择加载器），插件会计算已启用文件的 SHA-512 并调用 Modrinth 更新接口；Modrinth 未命中的文件再计算 CurseForge Murmur2 指纹并调用指纹接口。列出可更新项后点击「更新」下载新版本并清理旧文件。模组会递归安装必需依赖；资源包/光影包会按各自类型目录替换。CurseForge 更新项使用项目数字 ID 重新选择当前游戏版本的最新文件。
+
+更新防护：
+
+- 更新前校验旧文件确实位于当前内容目录，拒绝目录外的路径
+- 更新前校验新文件名只包含文件名，不允许子目录或路径穿越
+- 新文件名与另一个已有文件冲突时直接中止，不覆盖未知文件
+- 覆盖前把旧文件复制到 `<游戏目录>/backups/content-updates/<时间>/<类别>/`
+- 更新失败或取消时恢复旧文件，并清理此次产生的新文件；保留备份路径
+- 更新列表提供「全部更新」，必须先确认；逐个更新，成功/失败计数，失败不影响其余项目
+- 游戏运行或已有任务进行中时不允许更新
 
 ## 0.7.0 使用说明
 
@@ -182,7 +192,7 @@ dist/lyra-ext-minecraft.zip
   - `CheckedFiles` / `MatchedFiles` / `UpToDateFiles`
   - `Updates`：`ModUpdateInfo(ProjectId, Title, CurrentVersion, LatestVersion, VersionId, LocalPath, NewFileName, DownloadUrl, Size, Sha512)`
   - `UnmatchedFiles`：Modrinth 与 CurseForge 都未命中或没有可用文件的本地模组
-- `ApplyUpdateAsync(gameDirectory, update, gameVersion, loader, ct)` / `ApplyUpdateAsync(..., kind, ct)`：安装最新兼容版本及其必需依赖，并在文件名变化时删除旧文件
+- `ApplyUpdateAsync(gameDirectory, update, gameVersion, loader, ct)` / `ApplyUpdateAsync(..., kind, ct)`：安装最新兼容版本及其必需依赖，并在文件名变化时删除旧文件；返回 `BackupPath`，失败会恢复旧文件
 - Modrinth 走 SHA-512 哈希更新；CurseForge 走 Murmur2 指纹匹配（去 TAB/LF/CR/空格，seed=1）
 
 ### `MinecraftModpackService`

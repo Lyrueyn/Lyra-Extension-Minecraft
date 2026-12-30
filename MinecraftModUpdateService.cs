@@ -10,7 +10,8 @@ public sealed record ModUpdateCheckResult(
     IReadOnlyList<ModUpdateInfo> Updates, IReadOnlyList<string> UnmatchedFiles);
 
 public sealed record ModUpdateApplyResult(
-    string Title, string OldPath, string NewPath, string LatestVersion, int InstalledDependencies);
+    string Title, string OldPath, string NewPath, string LatestVersion, int InstalledDependencies,
+    string? BackupPath = null);
 
 /// <summary>通过 Modrinth 的文件哈希更新接口检查并更新本地已安装模组。</summary>
 public sealed class MinecraftModUpdateService
@@ -138,27 +139,66 @@ public sealed class MinecraftModUpdateService
     public async Task<ModUpdateApplyResult> ApplyUpdateAsync(string gameDirectory, ModUpdateInfo update,
         string gameVersion, MinecraftLoaderKind loader, MinecraftContentKind kind, CancellationToken ct = default)
     {
-        if (!File.Exists(update.LocalPath))
-            throw new FileNotFoundException("要更新的模组文件不存在", update.LocalPath);
-        string targetPath, title, latestVersion;
+        string gameRoot = Path.GetFullPath(gameDirectory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        string contentRoot = Path.GetFullPath(MinecraftContentService.GetDirectory(gameDirectory, kind))
+            .TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        string oldFull = Path.GetFullPath(update.LocalPath);
+        if (!oldFull.StartsWith(contentRoot, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("要更新的文件不在当前内容目录，已拒绝更新。");
+        if (!File.Exists(oldFull))
+            throw new FileNotFoundException("要更新的文件不存在", update.LocalPath);
+        string newName = Path.GetFileName(update.NewFileName);
+        if (string.IsNullOrWhiteSpace(newName) || !string.Equals(newName, update.NewFileName, StringComparison.Ordinal))
+            throw new InvalidDataException("更新文件名无效，已拒绝更新。");
+        string expectedTarget = Path.Combine(contentRoot, newName);
+        if (!string.Equals(Path.GetFullPath(expectedTarget), oldFull, StringComparison.OrdinalIgnoreCase) &&
+            File.Exists(expectedTarget))
+            throw new IOException("目标文件已存在另一个同名文件，已中止更新，请先处理冲突。\n" + expectedTarget);
+
+        // 防蠢：覆盖前先备份旧文件；安装失败或取消时恢复旧文件。
+        string backupDir = Path.Combine(gameRoot, "backups", "content-updates",
+            DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"), kind.ToString());
+        Directory.CreateDirectory(backupDir);
+        string backupPath = Path.Combine(backupDir, Path.GetFileName(oldFull));
+        File.Copy(oldFull, backupPath, overwrite: true);
+
+        string targetPath = "", title = "", latestVersion = "";
         int dependencies;
-        if (string.Equals(update.Source, "CurseForge", StringComparison.OrdinalIgnoreCase))
+        try
         {
-            string type = kind switch { MinecraftContentKind.ResourcePacks => "resourcepack", MinecraftContentKind.ShaderPacks => "shader", _ => "mod" };
-            var cf = await _curseForge.InstallAsync(gameDirectory, update.ProjectId, type, gameVersion, loader, ct);
-            targetPath = cf.TargetPath; title = cf.Title; latestVersion = cf.VersionNumber; dependencies = cf.InstalledDependencies;
+            if (string.Equals(update.Source, "CurseForge", StringComparison.OrdinalIgnoreCase))
+            {
+                string type = kind switch { MinecraftContentKind.ResourcePacks => "resourcepack", MinecraftContentKind.ShaderPacks => "shader", _ => "mod" };
+                var cf = await _curseForge.InstallAsync(gameDirectory, update.ProjectId, type, gameVersion, loader, ct);
+                targetPath = cf.TargetPath; title = cf.Title; latestVersion = cf.VersionNumber; dependencies = cf.InstalledDependencies;
+            }
+            else
+            {
+                string type = kind switch { MinecraftContentKind.ResourcePacks => "resourcepack", MinecraftContentKind.ShaderPacks => "shader", _ => "mod" };
+                var result = await _modrinth.InstallAsync(gameDirectory, update.ProjectId, type, gameVersion, loader, ct);
+                targetPath = result.TargetPath; title = result.Title; latestVersion = result.VersionNumber; dependencies = result.InstalledDependencies;
+            }
+            if (!Path.GetFullPath(targetPath).StartsWith(contentRoot, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("更新结果落在了当前内容目录之外，已中止更新。");
+            if (!File.Exists(targetPath) || new FileInfo(targetPath).Length == 0)
+                throw new IOException("更新后的文件不存在或为空。");
+            if (!string.Equals(Path.GetFullPath(targetPath), oldFull, StringComparison.OrdinalIgnoreCase) && File.Exists(oldFull))
+                File.Delete(oldFull);
         }
-        else
+        catch (Exception ex)
         {
-            string type = kind switch { MinecraftContentKind.ResourcePacks => "resourcepack", MinecraftContentKind.ShaderPacks => "shader", _ => "mod" };
-            var result = await _modrinth.InstallAsync(gameDirectory, update.ProjectId, type, gameVersion, loader, ct);
-            targetPath = result.TargetPath; title = result.Title; latestVersion = result.VersionNumber; dependencies = result.InstalledDependencies;
+            try { File.Copy(backupPath, oldFull, overwrite: true); } catch { }
+            try
+            {
+                if (targetPath.Length > 0 && !string.Equals(Path.GetFullPath(targetPath), oldFull, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(Path.GetFullPath(targetPath), Path.GetFullPath(expectedTarget), StringComparison.OrdinalIgnoreCase) &&
+                    File.Exists(targetPath))
+                    File.Delete(targetPath);
+            }
+            catch { }
+            if (ex is OperationCanceledException) throw;
+            throw new IOException("更新失败，已恢复旧文件；备份保存在 " + backupPath + "：" + ex.Message, ex);
         }
-        if (!string.Equals(Path.GetFullPath(targetPath), Path.GetFullPath(update.LocalPath),
-                StringComparison.OrdinalIgnoreCase) && File.Exists(update.LocalPath))
-        {
-            File.Delete(update.LocalPath);
-        }
-        return new ModUpdateApplyResult(title, update.LocalPath, targetPath, latestVersion, dependencies);
+        return new ModUpdateApplyResult(title, update.LocalPath, targetPath, latestVersion, dependencies, backupPath);
     }
 }

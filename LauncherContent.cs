@@ -230,9 +230,11 @@ internal sealed partial class MinecraftLauncherView
                 return;
             }
             var panel = Stack(8);
-            panel.Children.Add(SectionText($"发现 {r.Updates.Count} 个可更新{kindName}",
-                $"已检查 {r.CheckedFiles} 个 · 匹配 {r.MatchedFiles} 个 · 已是最新 {r.UpToDateFiles} 个"));
-            foreach (var found in r.Updates)
+            var updates = r.Updates.ToList();
+            panel.Children.Add(Pair(SectionText($"发现 {updates.Count} 个可更新{kindName}",
+                $"已检查 {r.CheckedFiles} 个 · 匹配 {r.MatchedFiles} 个 · 已是最新 {r.UpToDateFiles} 个"),
+                Btn("全部更新", () => UpdateAllContent(updates, root, version, loader, kind), true)));
+            foreach (var found in updates)
             {
                 var update = found;
                 var row = Pair(Stack(3, Txt(update.Title, 15, Ink, true),
@@ -253,9 +255,40 @@ internal sealed partial class MinecraftLauncherView
         {
             var result = await Task.Run(() => _modUpdateService.ApplyUpdateAsync(root, update, version, loader, kind, ct), ct);
             ct.ThrowIfCancellationRequested();
-            Note($"已更新 {result.Title} → {result.LatestVersion}（依赖 {result.InstalledDependencies} 项）");
+            Note($"已更新 {result.Title} → {result.LatestVersion}（依赖 {result.InstalledDependencies} 项；旧文件已备份）");
         });
         if (!_disposed) RefreshContent();
+    }
+
+    private async void UpdateAllContent(IReadOnlyList<ModUpdateInfo> updates, string root, string version,
+        MinecraftLoaderKind loader, MinecraftContentKind kind)
+    {
+        if (Busy || updates.Count == 0) return;
+        if (!await Confirm("更新全部内容？",
+            $"将逐个更新 {updates.Count} 个文件。\n每个旧文件都会先备份到游戏目录的 backups/content-updates；任何一项失败都会恢复旧文件并继续尝试其余项目。\n\n更新过程中请不要启动游戏。", "全部更新")) return;
+        int ok = 0, failed = 0;
+        foreach (var update in updates)
+        {
+            if (Busy || _disposed) break;
+            await Work($"正在更新 {update.Title}…", async ct =>
+            {
+                try
+                {
+                    var result = await Task.Run(() => _modUpdateService.ApplyUpdateAsync(root, update, version, loader, kind, ct), ct);
+                    ct.ThrowIfCancellationRequested();
+                    ok++;
+                    Note($"已更新 {result.Title} → {result.LatestVersion}（依赖 {result.InstalledDependencies} 项；旧文件已备份）");
+                }
+                catch
+                {
+                    failed++;
+                    throw;
+                }
+            });
+        }
+        if (_disposed) return;
+        RefreshContent();
+        Note($"全部更新结束：成功 {ok} 个，失败 {failed} 个。旧文件备份在 backups/content-updates。", failed > 0);
     }
 
     private Border ContentCard(string root, MinecraftContentKind kind, MinecraftContentItem item,
