@@ -14,10 +14,12 @@ internal sealed partial class MinecraftLauncherView
     private TextBlock _contentPath = null!, _contentCount = null!, _contentTarget = null!;
     private StackPanel _contentRows = null!;
     private Button _contentBack = null!, _contentNext = null!;
+    private Button _contentCheckUpdates = null!;
     private int _contentPage, _contentRevision;
     private string? _contentRoot;
 
     private readonly ModDiscoveryService _discoverService = new();
+    private readonly MinecraftModUpdateService _modUpdateService = new();
     private ComboBox _discoverSource = null!;
     private ComboBox _discoverType = null!;
     private TextBox _discoverQuery = null!;
@@ -107,9 +109,10 @@ internal sealed partial class MinecraftLauncherView
         _contentType.SelectionChanged += (_, _) => ContentLoad(0);
         var refresh = Id(Btn("刷新", RefreshContent, false, "\uE72C"), "ContentRefresh");
         var open = Id(Btn("打开目录", OpenContentFolder, false, "\uE8B7"), "ContentOpen");
+        _contentCheckUpdates = Id(Btn("检查更新", CheckModUpdates, false, "\uE72C"), "ContentCheckUpdates");
         return Stack(12,
             Panel(Stack(12,
-                Pair(WithArt("Content", Stack(2, _contentTarget, _contentCount)), Row(8, _contentType, refresh)),
+                Pair(WithArt("Content", Stack(2, _contentTarget, _contentCount)), Row(8, _contentType, _contentCheckUpdates, refresh)),
                 Pair(_contentPath, open)), 18),
             pager, _contentRows);
     }
@@ -147,6 +150,7 @@ internal sealed partial class MinecraftLauncherView
             if (!string.Equals(_contentRoot, root, StringComparison.OrdinalIgnoreCase)) page = 0;
             _contentRoot = root;
             var kind = (MinecraftContentKind)_contentType.SelectedIndex;
+            _contentCheckUpdates.Visibility = kind == MinecraftContentKind.Mods ? Visibility.Visible : Visibility.Collapsed;
             _contentPath.Text = MinecraftContentService.GetDirectory(root, kind);
             ToolTipService.SetToolTip(_contentPath, _contentPath.Text);
             var items = await Task.Run(() => MinecraftContentService.List(root, kind));
@@ -189,6 +193,61 @@ internal sealed partial class MinecraftLauncherView
             _contentCount.Text = "读取失败，请刷新重试";
             Note("无法读取本地内容：" + ex.Message, true);
         }
+    }
+
+    private async void CheckModUpdates()
+    {
+        if (Busy) return;
+        string root = TargetDirectory(), version = GameVersion;
+        var loader = LoaderKind;
+        int revision = _contentRevision;
+        if (string.IsNullOrWhiteSpace(root)) { Note("请先选择游戏目录。", true); return; }
+        if (string.IsNullOrWhiteSpace(version) || loader == MinecraftLoaderKind.Vanilla)
+        {
+            Note("请先在启动页选择游戏版本和模组加载器，再检查更新。", true);
+            return;
+        }
+        await Work("正在检查模组更新…", async ct =>
+        {
+            var r = await Task.Run(() => _modUpdateService.CheckUpdatesAsync(root, version, loader, ct), ct);
+            if (_disposed || revision != _contentRevision ||
+                !string.Equals(root, TargetDirectory(), StringComparison.OrdinalIgnoreCase) ||
+                version != GameVersion || loader != LoaderKind) return;
+            if (r.Updates.Count == 0)
+            {
+                string hint = r.CheckedFiles == 0 ? "当前目录没有已启用的 .jar 模组。"
+                    : r.MatchedFiles == 0 ? "这些模组未在 Modrinth 找到匹配版本；CurseForge 模组暂不参与自动更新。"
+                    : $"已检查 {r.CheckedFiles} 个模组，均为最新兼容版本。";
+                Note(hint);
+                return;
+            }
+            var panel = Stack(8);
+            panel.Children.Add(SectionText($"发现 {r.Updates.Count} 个可更新模组",
+                $"已检查 {r.CheckedFiles} 个 · 匹配 {r.MatchedFiles} 个 · 已是最新 {r.UpToDateFiles} 个"));
+            foreach (var found in r.Updates)
+            {
+                var update = found;
+                var row = Pair(Stack(3, Txt(update.Title, 15, Ink, true),
+                    ContentLine($"当前 {update.CurrentVersion}  →  最新 {update.LatestVersion}", 2, 12, ContentBlue)),
+                    Btn("更新", () => ApplyModUpdate(update, root, version, loader), true));
+                panel.Children.Add(row);
+            }
+            _contentRows.Children.Insert(0, Panel(panel, 16));
+            Note($"发现 {r.Updates.Count} 个可更新模组");
+        });
+    }
+
+    private async void ApplyModUpdate(ModUpdateInfo update, string root, string version,
+        MinecraftLoaderKind loader)
+    {
+        if (Busy) return;
+        await Work($"正在更新 {update.Title}…", async ct =>
+        {
+            var result = await Task.Run(() => _modUpdateService.ApplyUpdateAsync(root, update, version, loader, ct), ct);
+            ct.ThrowIfCancellationRequested();
+            Note($"已更新 {result.Title} → {result.LatestVersion}（依赖 {result.InstalledDependencies} 项）");
+        });
+        if (!_disposed) RefreshContent();
     }
 
     private Border ContentCard(string root, MinecraftContentKind kind, MinecraftContentItem item,

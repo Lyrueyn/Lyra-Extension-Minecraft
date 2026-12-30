@@ -47,6 +47,7 @@ dist/lyra-ext-minecraft.zip
 - `ModrinthService.cs`：Modrinth 搜索、版本筛选、主文件下载、SHA-512 校验、必需依赖递归安装
 - `CurseForgeService.cs`：CurseForge 搜索、版本文件、必需依赖递归安装（默认公共 Curse.Tools 镜像，支持官方 API Key）
 - `ModDiscoveryService.cs`：把 Modrinth 与 CurseForge 统一为资源发现/版本查询/安装接口
+- `MinecraftModUpdateService.cs`：按本地文件 SHA-512 查询 Modrinth 最新兼容版本，检查并更新已安装模组
 - `MinecraftModpackService.cs`：`.mrpack` 解析、加载器解析、文件下载、overrides / client-overrides 解压
 - `MinecraftLauncherView.cs`：原生窗口界面、导航、进度、取消和日志
 - `LauncherHome.cs`：启动、版本、加载器与实例；`LauncherContent.cs`：资源发现与本地内容
@@ -78,10 +79,15 @@ dist/lyra-ext-minecraft.zip
 - 启动已有实例时保留原加载器和创建时间，不再把实例元数据覆盖成 Vanilla
 - CurseForge 资源源：模组、资源包、光影包、整合包搜索与安装
 - CurseForge 整合包导入：读取 manifest.json、按 projectID/fileID 下载文件、解压 overrides
+- 模组更新检查：本地内容页「检查更新」，按 SHA-512 识别 Modrinth 模组并逐个更新（含必需依赖）
 
 ## 0.8.0 使用说明
 
 资源发现右上方的来源下拉可以在 **Modrinth** 与 **CurseForge** 间切换。CurseForge 列表与版本查询通过公共镜像 `api.curse.tools`（无需 API Key）；设置环境变量 `CURSEFORGE_API_KEY` 或构造 `CurseForgeService(apiKey)` 时会改走官方 `api.curseforge.com`。整合包导入页新增「CurseForge 项目」模式，资源发现里的 CurseForge 整合包卡片也会自动跳到该模式。
+
+## 0.9.0 使用说明
+
+本地内容页（模组类别）新增「检查更新」按钮：先选择当前游戏版本和加载器，插件会计算已启用 .jar 的 SHA-512 并调用 Modrinth 更新接口，列出可更新项，点击「更新」下载新版本并清理旧 jar。未在 Modrinth 找到的项目或 CurseForge 来源模组不会参与自动更新；该功能只更新模组，不更新资源包和光影包。
 
 ## 0.7.0 使用说明
 
@@ -115,6 +121,7 @@ dist/lyra-ext-minecraft.zip
 - 启动已有 Fabric 实例时 `LaunchInstanceAsync` 的元数据保留逻辑通过测试
 - CurseForge 搜索 `sodium`、`Complementary` 光影、`Fresh Animations` 资源包；下载并校验 `sodium-fabric-0.5.8+mc1.20.4.jar` 成功
 - CurseForge 项目短名称解析：`fabulously-optimized` → 项目 ID `396246`，类型 modpack
+- Modrinth 更新检查：Sodium 1.20.4 Fabric 的本地 SHA-512 命中项目并判定已是最新；伪造旧文件时可下载最新 Sodium、删除旧 jar
 - 尚未用真实微软账号完成授权；Quilt 安装尚未在正常网络下确认
 
 ## 主程序集成
@@ -166,6 +173,15 @@ dist/lyra-ext-minecraft.zip
 - `GetVersionsAsync(source, projectId, kind, gameVersion, loader, ct)`
 - `InstallAsync(source, gameDirectory, projectId, projectType, gameVersion, loader, ct)`
 - `source`：`ModSource.Modrinth` 或 `ModSource.CurseForge`
+
+### `MinecraftModUpdateService`
+
+- `CheckUpdatesAsync(gameDirectory, gameVersion, loader, ct)` → `ModUpdateCheckResult`
+  - `CheckedFiles` / `MatchedFiles` / `UpToDateFiles`
+  - `Updates`：`ModUpdateInfo(ProjectId, Title, CurrentVersion, LatestVersion, VersionId, LocalPath, NewFileName, DownloadUrl, Size, Sha512)`
+  - `UnmatchedFiles`：Modrinth 未命中或没有主文件的本地模组
+- `ApplyUpdateAsync(gameDirectory, update, gameVersion, loader, ct)`：安装最新兼容版本及其必需依赖，并在文件名变化时删除旧 jar
+- 当前仅支持 Modrinth 哈希更新；CurseForge 指纹更新接口尚未接入
 
 ### `MinecraftModpackService`
 

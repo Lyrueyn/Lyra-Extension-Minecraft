@@ -84,37 +84,83 @@ public sealed class ModrinthService
         var list = new List<ModrinthVersion>();
         if (doc.RootElement.ValueKind != JsonValueKind.Array) return list;
         foreach (var v in doc.RootElement.EnumerateArray())
-        {
-            var files = new List<ModrinthFile>();
-            if (v.TryGetProperty("files", out var farr) && farr.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var f in farr.EnumerateArray())
-                {
-                    string sha512 = "", sha1 = "";
-                    if (f.TryGetProperty("hashes", out var hashes))
-                    {
-                        if (hashes.TryGetProperty("sha512", out var s512)) sha512 = s512.GetString() ?? "";
-                        if (hashes.TryGetProperty("sha1", out var s1)) sha1 = s1.GetString() ?? "";
-                    }
-                    files.Add(new ModrinthFile(
-                        GetString(f, "filename"), GetString(f, "url"), sha512, sha1,
-                        f.TryGetProperty("size", out var sz) && sz.TryGetInt64(out long n) ? n : 0,
-                        f.TryGetProperty("primary", out var p) && p.ValueKind == JsonValueKind.True));
-                }
-            }
-            var deps = new List<ModrinthDependency>();
-            if (v.TryGetProperty("dependencies", out var darr) && darr.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var dep in darr.EnumerateArray())
-                    deps.Add(new ModrinthDependency(GetStringNullable(dep, "project_id"), GetStringNullable(dep, "version_id"),
-                        GetString(dep, "dependency_type")));
-            }
-            list.Add(new ModrinthVersion(
-                GetString(v, "id"), GetString(v, "project_id"), GetString(v, "name"), GetString(v, "version_number"),
-                v.TryGetProperty("date_published", out var dt) && dt.TryGetDateTimeOffset(out var date) ? date : default,
-                ReadStrings(v, "loaders"), ReadStrings(v, "game_versions"), deps, files));
-        }
+            list.Add(ParseVersion(v));
         return list.OrderByDescending(x => x.DatePublished).ToList();
+    }
+
+    /// <summary>按本机文件的 SHA-512 查询指定版本/加载器下的最新版本；返回 哈希→最新版本。</summary>
+    public async Task<IReadOnlyDictionary<string, ModrinthVersion>> CheckUpdatesAsync(
+        IReadOnlyList<string> sha512Hashes, string gameVersion, MinecraftLoaderKind loader,
+        CancellationToken ct = default)
+    {
+        var result = new Dictionary<string, ModrinthVersion>(StringComparer.OrdinalIgnoreCase);
+        if (sha512Hashes.Count == 0) return result;
+        object payload = new
+        {
+            hashes = sha512Hashes,
+            algorithm = "sha512",
+            loaders = loader == MinecraftLoaderKind.Vanilla ? Array.Empty<string>() : new[] { LoaderId(loader) },
+            game_versions = string.IsNullOrWhiteSpace(gameVersion) ? Array.Empty<string>() : new[] { gameVersion },
+        };
+        string body = JsonSerializer.Serialize(payload);
+        Exception? last = null;
+        for (int attempt = 1; attempt <= 3; attempt++)
+        {
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post,
+                    "https://api.modrinth.com/v2/version_files/update")
+                {
+                    Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
+                };
+                using var response = await Http.SendAsync(request, ct);
+                response.EnsureSuccessStatusCode();
+                using var doc = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(ct));
+                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                    foreach (var prop in doc.RootElement.EnumerateObject())
+                        if (prop.Value.ValueKind == JsonValueKind.Object)
+                            result[prop.Name] = ParseVersion(prop.Value);
+                return result;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                last = ex;
+                if (attempt < 3) await Task.Delay(700 * attempt, ct);
+            }
+        }
+        throw new HttpRequestException("Modrinth 更新检查失败：" + last?.Message, last);
+    }
+
+    private static ModrinthVersion ParseVersion(JsonElement v)
+    {
+        var files = new List<ModrinthFile>();
+        if (v.TryGetProperty("files", out var farr) && farr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var f in farr.EnumerateArray())
+            {
+                string sha512 = "", sha1 = "";
+                if (f.TryGetProperty("hashes", out var hashes))
+                {
+                    if (hashes.TryGetProperty("sha512", out var s512)) sha512 = s512.GetString() ?? "";
+                    if (hashes.TryGetProperty("sha1", out var s1)) sha1 = s1.GetString() ?? "";
+                }
+                files.Add(new ModrinthFile(
+                    GetString(f, "filename"), GetString(f, "url"), sha512, sha1,
+                    f.TryGetProperty("size", out var sz) && sz.TryGetInt64(out long n) ? n : 0,
+                    f.TryGetProperty("primary", out var p) && p.ValueKind == JsonValueKind.True));
+            }
+        }
+        var deps = new List<ModrinthDependency>();
+        if (v.TryGetProperty("dependencies", out var darr) && darr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var dep in darr.EnumerateArray())
+                deps.Add(new ModrinthDependency(GetStringNullable(dep, "project_id"), GetStringNullable(dep, "version_id"),
+                    GetString(dep, "dependency_type")));
+        }
+        return new ModrinthVersion(
+            GetString(v, "id"), GetString(v, "project_id"), GetString(v, "name"), GetString(v, "version_number"),
+            v.TryGetProperty("date_published", out var dt) && dt.TryGetDateTimeOffset(out var date) ? date : default,
+            ReadStrings(v, "loaders"), ReadStrings(v, "game_versions"), deps, files);
     }
 
     public async Task<ModrinthInstallResult> InstallAsync(string gameDirectory, string projectId, string projectType,
