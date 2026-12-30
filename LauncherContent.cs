@@ -23,6 +23,17 @@ internal sealed partial class MinecraftLauncherView
     private ComboBox _discoverSource = null!;
     private ComboBox _discoverType = null!;
     private TextBox _discoverQuery = null!;
+    private TextBox _discoverVersionFilter = null!;
+    private ComboBox _discoverLoaderFilter = null!;
+    private StackPanel _discoverMain = null!, _discoverDetail = null!, _detailVersions = null!;
+    private TextBox _detailVersionFilter = null!;
+    private ComboBox _detailLoaderFilter = null!;
+    private TextBlock _detailTitle = null!, _detailMeta = null!, _detailDescription = null!, _detailTarget = null!, _detailCount = null!;
+    private IReadOnlyList<DiscoveryVersionInfo> _detailAll = [];
+    private DiscoveryHit? _detailHit;
+    private ModSource _detailSource;
+    private string _detailKind = "";
+    private bool _detailSync;
     private TextBlock _discoverContext = null!, _discoverCount = null!;
     private StackPanel _discoverRows = null!;
     private Grid _discoverSummary = null!;
@@ -355,6 +366,10 @@ internal sealed partial class MinecraftLauncherView
         _discoverSource.Width = 142;
         _discoverQuery = Id(Entry("搜索项目名称或关键词"), "DiscoverQuery", "资源搜索");
         _discoverQuery.MaxLength = 200;
+        _discoverVersionFilter = Id(Entry("全部游戏版本（可输入 1.20.4 后搜索）"), "DiscoverVersionFilter", "按游戏版本筛选，可留空");
+        _discoverVersionFilter.MaxLength = 32;
+        _discoverLoaderFilter = Id(Choice("全部加载器", "Fabric", "Quilt", "Forge", "NeoForge"), "DiscoverLoaderFilter", "按加载器筛选");
+        _discoverLoaderFilter.Width = 145;
         _discoverContext = Id(Txt("", 13, ContentMuted), "DiscoverContext");
         _discoverCount = Id(Txt("", 14, ContentBlue, true), "DiscoverCount");
         _discoverBack = Id(Btn("上一页", () => DiscoverSearch(_discoverPage - 1)), "DiscoverBack");
@@ -370,6 +385,8 @@ internal sealed partial class MinecraftLauncherView
         };
         _discoverType.SelectionChanged += (_, _) => ResetDiscovery();
         _discoverSource.SelectionChanged += (_, _) => ResetDiscovery();
+        _discoverVersionFilter.TextChanged += (_, _) => { if (_discoverMain?.Visibility == Visibility.Visible) ResetDiscovery(); };
+        _discoverLoaderFilter.SelectionChanged += (_, _) => { if (_discoverMain?.Visibility == Visibility.Visible) ResetDiscovery(); };
         // TextChanged 也可能在推荐按钮已发起请求后才触发，不能作废刚提交的同一关键词。
         _discoverQuery.TextChanged += (_, _) =>
         {
@@ -378,10 +395,32 @@ internal sealed partial class MinecraftLauncherView
         var popular = Id(Btn("浏览热门", () => DiscoverTerm(""), false, "\uE734"), "DiscoverPopular");
         var search = Id(Btn("搜索", () => DiscoverSearch(0), true, "\uE721"), "DiscoverSearch");
         var source = WithArt("Discover", Stack(3, Row(8, Txt("下载资源", 20, Ink, true), _discoverSource), _discoverContext), 52);
-        ResetDiscovery();
-        return Stack(12,
-            Panel(Stack(15, Pair(source, popular), Pair(_discoverQuery, Row(8, _discoverType, search))), 18),
+        var filters = Pair(Field("按游戏版本筛选（可留空）", _discoverVersionFilter),
+            Row(8, Field("按加载器筛选（可留空）", _discoverLoaderFilter)));
+        _discoverMain = Stack(12,
+            Panel(Stack(15, Pair(source, popular), Pair(_discoverQuery, Row(8, _discoverType, search)), filters), 18),
             _discoverSummary, _discoverRows, _discoverSuggestions);
+
+        _detailTitle = Id(ContentLine("", 2, 24, Ink, true), "DetailTitle");
+        _detailMeta = Id(Txt("", 13, ContentBlue), "DetailMeta");
+        _detailDescription = Id(ContentLine("", 5, 13), "DetailDescription");
+        _detailTarget = Id(ContentLine("", 2, 12), "DetailTarget");
+        _detailCount = Id(Txt("", 13, ContentBlue, true), "DetailCount");
+        _detailVersionFilter = Id(Entry("输入游戏版本或版本号筛选，例如 1.20.4"), "DetailVersionFilter", "按版本筛选");
+        _detailLoaderFilter = Id(Choice("全部加载器", "Fabric", "Quilt", "Forge", "NeoForge"), "DetailLoaderFilter", "按加载器筛选");
+        _detailLoaderFilter.Width = 145;
+        _detailVersionFilter.TextChanged += (_, _) => { if (!_detailSync) RenderDetailVersions(true); };
+        _detailLoaderFilter.SelectionChanged += (_, _) => { if (!_detailSync) RenderDetailVersions(true); };
+        _detailVersions = Stack(10);
+        var detailHeader = Panel(Stack(14,
+            Pair(Id(Btn("← 返回搜索结果", CloseDetail, false, "\uE72B"), "DetailBack"), _detailTarget),
+            _detailTitle, _detailMeta, _detailDescription,
+            Split(Field("版本筛选（可留空）", _detailVersionFilter), Field("加载器筛选", _detailLoaderFilter)),
+            _detailCount), 18);
+        _discoverDetail = Stack(12, detailHeader, _detailVersions);
+        _discoverDetail.Visibility = Visibility.Collapsed;
+        ResetDiscovery();
+        return new Grid { Children = { _discoverMain, _discoverDetail } };
     }
 
     private string DiscoverKind => _discoverType.SelectedIndex switch
@@ -391,6 +430,18 @@ internal sealed partial class MinecraftLauncherView
 
     private ModSource DiscoverSource => _discoverSource.SelectedIndex == 1 ? ModSource.CurseForge : ModSource.Modrinth;
     private string DiscoverSourceName => DiscoverSource == ModSource.CurseForge ? "CurseForge" : "Modrinth";
+    private string DiscoverVersionFilterText => _discoverVersionFilter.Text.Trim();
+    private MinecraftLoaderKind? DiscoverLoaderFilter => LoaderFilterAt(_discoverLoaderFilter.SelectedIndex);
+    private MinecraftLoaderKind? DetailLoaderFilter => LoaderFilterAt(_detailLoaderFilter.SelectedIndex);
+
+    private static MinecraftLoaderKind? LoaderFilterAt(int index) => index switch
+    {
+        1 => MinecraftLoaderKind.Fabric,
+        2 => MinecraftLoaderKind.Quilt,
+        3 => MinecraftLoaderKind.Forge,
+        4 => MinecraftLoaderKind.NeoForge,
+        _ => null,
+    };
 
     private void DiscoverTerm(string term)
     {
@@ -437,30 +488,26 @@ internal sealed partial class MinecraftLauncherView
         _discoverRows.Visibility = _discoverSummary.Visibility = Visibility.Collapsed;
         _discoverSuggestions.Visibility = Visibility.Visible;
         ContentPager(_discoverBack, _discoverNext, false, false);
-        string version = GameVersion;
-        bool hasVersion = !string.IsNullOrWhiteSpace(version);
-        string filter = DiscoverKind is "resourcepack" or "shader" ? "仅按游戏版本筛选"
-            : LoaderKind != MinecraftLoaderKind.Vanilla ? LoaderKind.ToString()
-            : DiscoverKind == "mod" ? "原版仅浏览，安装需加载器" : "全部加载器";
+        string version = DiscoverVersionFilterText;
+        string filter = version.Length == 0 ? "全部游戏版本" : "游戏版本 " + version;
+        string loaderFilter = DiscoverLoaderFilter is { } lf ? " · " + lf : " · 全部加载器";
         string sourceName = DiscoverSourceName;
-        _discoverContext.Text = hasVersion ? $"{sourceName}  ·  Minecraft {version}  ·  {filter}" : sourceName + " · 按游戏版本筛选兼容资源";
-        string key = sourceName + ":" + (hasVersion ? DiscoverKind : DiscoverKind + ":offline");
+        _discoverContext.Text = $"{sourceName}  ·  {filter}{loaderFilter}  ·  搜索不绑定当前实例版本";
+        string key = sourceName + ":" + DiscoverKind + ":" + version + ":" + (DiscoverLoaderFilter?.ToString() ?? "");
         if (_suggestedKind == key) return;
         _suggestedKind = key;
-        var suggestions = SuggestedSearches(DiscoverKind);
-        _discoverSuggestions.Child = hasVersion ? suggestions : Stack(14,
-            Pair(Txt("搜索前请先选择游戏版本。", 14, Ink, true),
-                Id(Btn("选择版本", () => Navigate(PageId.Home), true), "DiscoverChooseVersion")), suggestions);
+        _discoverSuggestions.Child = SuggestedSearches(DiscoverKind);
     }
 
     private async void DiscoverSearch(int page)
     {
         if (Busy || _disposed || page < 0) return;
-        string version = GameVersion, query = _discoverQuery.Text.Trim(), kind = DiscoverKind;
+        string version = DiscoverVersionFilterText, query = _discoverQuery.Text.Trim(), kind = DiscoverKind;
         var source = DiscoverSource;
         string sourceName = DiscoverSourceName;
-        if (string.IsNullOrWhiteSpace(version)) { Note("请先选择游戏版本，再搜索资源。", true); return; }
-        var loader = LoaderKind;
+        var loader = DiscoverLoaderFilter ?? MinecraftLoaderKind.Vanilla;
+        _discoverDetail.Visibility = Visibility.Collapsed;
+        _discoverMain.Visibility = Visibility.Visible;
         int revision = ++_discoverRevision;
         _discoverTerm = query;
         _discoverRows.Children.Clear();
@@ -496,32 +543,34 @@ internal sealed partial class MinecraftLauncherView
             _discoverRows.Children.Clear();
             if (hits.Count == 0)
             {
-                _discoverCount.Text = page > 0 ? "本页暂无项目" : $"未找到与当前配置匹配的{_discoverType.SelectedItem}";
-                var change = Id(Btn("更换版本", () => Navigate(PageId.Home)), "DiscoverChangeVersion");
-                string hint = kind is "resourcepack" or "shader" ? "试试其他关键词或游戏版本。" : "试试其他关键词、游戏版本或加载器。";
-                _discoverRows.Children.Add(Panel(Pair(Txt(hint, 13, ContentMuted), change), 16));
+                _discoverCount.Text = page > 0 ? "本页暂无项目" : $"未找到匹配的{_discoverType.SelectedItem}";
+                var clear = Id(Btn("清空筛选", () =>
+                {
+                    _discoverVersionFilter.Text = "";
+                    _discoverLoaderFilter.SelectedIndex = 0;
+                    ResetDiscovery();
+                    DiscoverSearch(0);
+                }), "DiscoverClearFilters");
+                _discoverRows.Children.Add(Panel(Pair(Txt("试试其他关键词，或放宽游戏版本 / 加载器筛选。", 13, ContentMuted), clear), 16));
                 _discoverSuggestions.Visibility = Visibility.Visible;
                 return;
             }
             string title = query.Length == 0 ? $"热门{_discoverType.SelectedItem}" : "搜索结果";
             _discoverCount.Text = page > 0 || more ? $"{title}  ·  第 {page + 1} 页" : $"{title}  ·  {hits.Count} 项";
-            _discoverRows.Children.Add(ContentTiles(hits.Take(DiscoverPageSize).Select(hit => DiscoverCard(hit, source, kind, version, loader, revision))));
+            _discoverRows.Children.Add(ContentTiles(hits.Take(DiscoverPageSize).Select(hit => DiscoverCard(hit, source, kind))));
         });
     }
 
-    private Border DiscoverCard(DiscoveryHit hit, ModSource source, string kind, string version, MinecraftLoaderKind loader, int revision)
+    private Border DiscoverCard(DiscoveryHit hit, ModSource source, string kind)
     {
         bool pack = kind == "modpack";
         var title = ContentLine(hit.Title, 2, 16, Ink, true);
         var credit = ContentLine($"{hit.Author}  ·  {hit.Downloads:N0} 次下载", 2, 12, ContentBlue);
-        var details = Stack(4);
-        details.Visibility = Visibility.Collapsed;
         var body = Stack(7);
-        Button install = null!;
-        install = Btn(pack ? "去导入" : "下载", Install, true);
-        var versions = Btn("兼容版本", ShowVersions);
-        if (kind == "mod" && loader == MinecraftLoaderKind.Vanilla) install.IsEnabled = false;
-        if (!pack) ToolTipService.SetToolTip(install, "下载最新匹配版本及其必需依赖");
+        var detail = Btn("查看详情", () => OpenDetail(hit, source, kind), true);
+        FrameworkElement actions = pack
+            ? Row(6, detail, Btn("去导入", () => PreparePack(hit.ProjectId, source)))
+            : Row(6, detail);
         var lead = new Border { Width = 48, Height = 48, CornerRadius = new(11), Background = Brush("D8F1FF"), Child = Prism(pack ? "Packs" : "Content", 36) };
         if (Uri.TryCreate(hit.IconUrl, UriKind.Absolute, out var url) && url.Scheme == "https" &&
             (url.Host == "cdn.modrinth.com" || url.Host.EndsWith("forgecdn.net", StringComparison.OrdinalIgnoreCase)))
@@ -532,73 +581,137 @@ internal sealed partial class MinecraftLauncherView
             lead.Background = new ImageBrush { ImageSource = image, Stretch = Stretch.UniformToFill };
         }
         var head = ContentLead(lead, Stack(4, title, credit));
-        body.Children.Add(Pair(head, Row(6, versions, install)));
+        body.Children.Add(Pair(head, actions));
         if (!string.IsNullOrWhiteSpace(hit.Description)) body.Children.Add(ContentLine(hit.Description, 3, 13));
-        body.Children.Add(details);
+        body.Children.Add(ContentLine("点「查看详情」可查看全部版本，不按当前实例版本筛选", 2, 12, ContentMuted));
         return Panel(body, 14);
+    }
 
-        async void ShowVersions()
+    private void CloseDetail()
+    {
+        _discoverDetail.Visibility = Visibility.Collapsed;
+        _discoverMain.Visibility = Visibility.Visible;
+        _scroll.ChangeView(null, 0, null, true);
+    }
+
+    private async void OpenDetail(DiscoveryHit hit, ModSource source, string kind)
+    {
+        if (Busy || _disposed) return;
+        _detailHit = hit; _detailSource = source; _detailKind = kind; _detailAll = [];
+        _discoverMain.Visibility = Visibility.Collapsed;
+        _discoverDetail.Visibility = Visibility.Visible;
+        _scroll.ChangeView(null, 0, null, true);
+        _detailTitle.Text = hit.Title;
+        string typeName = kind switch { "mod" => "模组", "resourcepack" => "资源包", "shader" => "光影包", _ => "整合包" };
+        _detailMeta.Text = $"{source}  ·  {typeName}  ·  {hit.Author}  ·  {hit.Downloads:N0} 次下载";
+        _detailDescription.Text = hit.Description;
+        _detailTarget.Text = kind == "modpack"
+            ? "整合包：可查看全部版本；导入请返回搜索点「去导入」或前往「导入整合包」页。"
+            : $"安装目标：{ActiveName}  ·  {TargetDirectory()}";
+        _detailSync = true;
+        _detailVersionFilter.Text = DiscoverVersionFilterText;
+        _detailLoaderFilter.SelectedIndex = _discoverLoaderFilter.SelectedIndex;
+        _detailSync = false;
+        _detailCount.Text = "正在读取全部版本…";
+        _detailVersions.Children.Clear();
+        _detailVersions.Children.Add(new ProgressBar { IsIndeterminate = true, Foreground = Brush(Sky) });
+        await Work($"正在读取 {hit.Title} 的全部版本…", async ct =>
         {
-            if (Busy || revision != _discoverRevision) return;
-            if (details.Children.Count > 0)
+            IReadOnlyList<DiscoveryVersionInfo> all;
+            try
             {
-                details.Visibility = details.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
-                return;
-            }
-            await Work("正在查询兼容版本…", async ct =>
-            {
-                var matches = await _discoverService.GetVersionsAsync(source, hit.ProjectId, kind, version, loader, ct);
+                all = await _discoverService.GetAllVersionsAsync(source, hit.ProjectId, kind, ct);
                 ct.ThrowIfCancellationRequested();
-                if (revision != _discoverRevision) return;
-                details.Visibility = Visibility.Visible;
-                if (matches.Count == 0)
-                {
-                    details.Children.Add(Txt("未找到匹配版本。", 12, Danger));
-                    install.IsEnabled = false;
-                    return;
-                }
-                details.Children.Add(Txt($"Minecraft {version}  ·  匹配 {matches.Count} 个版本，按发布时间倒序显示最近 3 个", 12, ContentBlue));
-                foreach (var match in matches.Take(3))
-                {
-                    string number = string.IsNullOrWhiteSpace(match.VersionNumber) ? match.Name : match.VersionNumber;
-                    var facts = new List<string> { number };
-                    if (match.Loaders.Count > 0) facts.Add(string.Join(" / ", match.Loaders));
-                    if (match.Published != default) facts.Add(match.Published.ToString("yyyy-MM-dd"));
-                    if (match.FileSize > 0) facts.Add(ContentSize(match.FileSize));
-                    if (match.RequiredDependencies > 0) facts.Add($"{match.RequiredDependencies} 个必需依赖");
-                    details.Children.Add(ContentLine(string.Join("  ·  ", facts), 2));
-                }
-            });
-        }
-
-        async void Install()
-        {
-            if (Busy || revision != _discoverRevision) return;
-            if (pack) { PreparePack(hit.ProjectId, source); return; }
-            if (string.IsNullOrWhiteSpace(GameVersion) || version != GameVersion || loader != LoaderKind)
-            {
-                ResetDiscovery();
-                Note("游戏版本或加载器已变化，请重新搜索。", true);
-                return;
             }
-            await Work($"正在下载 {hit.Title} 及必需依赖…", async ct =>
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                string root = TargetDirectory();
-                if (string.IsNullOrWhiteSpace(root)) throw new InvalidOperationException("请先选择游戏目录。");
-                try
+                if (_detailHit == hit && _discoverDetail.Visibility == Visibility.Visible)
                 {
-                    var result = await Task.Run(() => _discoverService.InstallAsync(source, root, hit.ProjectId, kind, version, loader, ct), ct);
-                    ct.ThrowIfCancellationRequested();
-                    string message = $"已下载 {result.Title} {result.VersionNumber}  ·  处理依赖 {result.InstalledDependencies} 项";
-                    Note(message);
-                    if (revision == _discoverRevision)
-                    {
-                        install.IsEnabled = false;
-                        body.Children.Add(ContentLine(message, 2, 12, ContentBlue));
-                    }
+                    _detailCount.Text = "版本列表加载失败";
+                    _detailVersions.Children.Clear();
+                    _detailVersions.Children.Add(Panel(Pair(Txt("无法读取版本列表：" + ex.Message, 13, Danger),
+                        Id(Btn("重试", () => OpenDetail(hit, source, kind), true, "\uE72C"), "DetailRetry")), 16));
                 }
-                finally { RefreshContent(); }
-            });
+                throw;
+            }
+            if (_disposed || _detailHit != hit || _discoverDetail.Visibility != Visibility.Visible) return;
+            _detailAll = all;
+            RenderDetailVersions(scrollToFirst: true);
+        });
+    }
+
+    private async void RenderDetailVersions(bool scrollToFirst)
+    {
+        if (_disposed || _detailHit == null) return;
+        string versionFilter = _detailVersionFilter.Text.Trim();
+        var loaderFilter = DetailLoaderFilter;
+        var matches = _detailAll.Where(v =>
+            (versionFilter.Length == 0 ||
+             v.VersionNumber.Contains(versionFilter, StringComparison.OrdinalIgnoreCase) ||
+             v.Name.Contains(versionFilter, StringComparison.OrdinalIgnoreCase) ||
+             v.GameVersions.Any(g => g.Contains(versionFilter, StringComparison.OrdinalIgnoreCase))) &&
+            (loaderFilter == null || v.Loaders.Any(l => l.Replace(" ", "").Contains(loaderFilter.ToString()!, StringComparison.OrdinalIgnoreCase))))
+            .ToList();
+        _detailCount.Text = versionFilter.Length == 0 && loaderFilter == null
+            ? $"共 {_detailAll.Count} 个版本  ·  按发布时间倒序"
+            : $"筛选后 {matches.Count} / {_detailAll.Count} 个版本";
+        _detailVersions.Children.Clear();
+        if (matches.Count == 0)
+        {
+            _detailVersions.Children.Add(Panel(Txt(_detailAll.Count == 0 ? "这个项目没有公开版本。" : "没有符合筛选条件的版本。", 13, ContentMuted), 16));
+            return;
         }
+        var rows = new List<FrameworkElement>();
+        foreach (var version in matches)
+        {
+            string number = string.IsNullOrWhiteSpace(version.VersionNumber) ? version.Name : version.VersionNumber;
+            var facts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(version.ReleaseType) && version.ReleaseType != "release")
+                facts.Add(version.ReleaseType == "beta" ? "Beta" : "Alpha");
+            if (version.Published != default) facts.Add(version.Published.ToString("yyyy-MM-dd"));
+            if (version.Loaders.Count > 0) facts.Add(string.Join(" / ", version.Loaders));
+            if (version.FileSize > 0) facts.Add(ContentSize(version.FileSize));
+            if (version.RequiredDependencies > 0) facts.Add($"{version.RequiredDependencies} 个必需依赖");
+            string gv = version.GameVersions.Count == 0 ? "未声明游戏版本"
+                : "Minecraft " + string.Join(" / ", version.GameVersions.Take(12)) + (version.GameVersions.Count > 12 ? $" 等 {version.GameVersions.Count} 个" : "");
+            var info = Stack(3,
+                ContentLine(number, 2, 16, Ink, true),
+                ContentLine(gv, 2, 12, ContentMuted),
+                ContentLine(string.Join("  ·  ", facts), 2, 12, ContentBlue));
+            FrameworkElement action;
+            if (_detailKind == "modpack")
+                action = Txt("查看版本", 12, Muted);
+            else
+                action = Btn("安装此版本", () => _ = InstallDetailVersion(_detailHit!, _detailSource, _detailKind, version), true);
+            var row = Panel(Pair(info, action), 14);
+            rows.Add(row);
+            _detailVersions.Children.Add(row);
+        }
+        if (scrollToFirst)
+        {
+            if (versionFilter.Length > 0 || loaderFilter != null)
+            {
+                var target = rows[0];
+                DispatcherQueue.TryEnqueue(() => { try { target.StartBringIntoView(); } catch { } });
+            }
+            else
+            {
+                DispatcherQueue.TryEnqueue(() => _scroll.ChangeView(null, 0, null, true));
+            }
+        }
+    }
+
+    private async Task InstallDetailVersion(DiscoveryHit hit, ModSource source, string kind, DiscoveryVersionInfo version)
+    {
+        if (Busy || _disposed) return;
+        string root = TargetDirectory();
+        if (string.IsNullOrWhiteSpace(root)) { Note("请先选择游戏目录。", true); return; }
+        await Work($"正在安装 {hit.Title} {version.VersionNumber}…", async ct =>
+        {
+            var result = await Task.Run(() => _discoverService.InstallVersionAsync(source, root, hit.ProjectId, kind, version.Id, ct), ct);
+            ct.ThrowIfCancellationRequested();
+            Note($"已安装 {result.Title} {result.VersionNumber} 到 {ActiveName}（依赖 {result.InstalledDependencies} 项）");
+            RefreshContent();
+        });
     }
 }

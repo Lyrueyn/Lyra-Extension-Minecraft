@@ -161,6 +161,32 @@ public sealed class CurseForgeService
         return files.OrderByDescending(f => f.DatePublished).ToList();
     }
 
+    public async Task<IReadOnlyList<CurseForgeFileInfo>> GetAllFilesAsync(string projectId,
+        CancellationToken ct = default, int maxFiles = 2000)
+    {
+        var files = new List<CurseForgeFileInfo>();
+        int index = 0;
+        while (index < maxFiles)
+        {
+            using var doc = await GetJsonAsync("/mods/" + Uri.EscapeDataString(projectId) +
+                                               "/files?index=" + index + "&pageSize=50", ct);
+            var page = new List<CurseForgeFileInfo>();
+            if (doc.RootElement.TryGetProperty("data", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                foreach (var x in arr.EnumerateArray())
+                {
+                    var file = ReadFile(x);
+                    if (file != null) page.Add(file);
+                }
+            files.AddRange(page);
+            int total = 0;
+            if (doc.RootElement.TryGetProperty("pagination", out var pg) && pg.TryGetProperty("totalCount", out var tc))
+                tc.TryGetInt32(out total);
+            index += page.Count;
+            if (page.Count < 50 || (total > 0 && index >= total)) break;
+        }
+        return files.OrderByDescending(f => f.DatePublished).ToList();
+    }
+
     public async Task<CurseForgeFileInfo?> GetFileAsync(string projectId, string fileId, CancellationToken ct = default)
     {
         using var doc = await GetJsonAsync("/mods/" + Uri.EscapeDataString(projectId) +
@@ -257,6 +283,58 @@ public sealed class CurseForgeService
         var result = await InstallCoreAsync(gameDirectory, projectId, projectType, gameVersion, loader, visited, 0, ct);
         return result with { InstalledDependencies = Math.Max(0, visited.Count - 1) };
     }
+
+    public async Task<CurseForgeInstallResult> InstallFileAsync(string gameDirectory, string projectId,
+        string fileId, string? projectType, CancellationToken ct = default)
+    {
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = await InstallFileCoreAsync(gameDirectory, projectId, fileId, projectType, visited, 0, ct);
+        return result with { InstalledDependencies = Math.Max(0, visited.Count - 1) };
+    }
+
+    private async Task<CurseForgeInstallResult> InstallFileCoreAsync(string gameDirectory, string projectId,
+        string fileId, string? projectType, HashSet<string> visited, int depth, CancellationToken ct)
+    {
+        if (depth > 12) throw new InvalidOperationException("CurseForge 依赖层级过深，已停止。");
+        var project = await GetProjectAsync(projectId, ct);
+        string actualType = project?.ProjectType ?? projectType ?? "mod";
+        if (actualType == "modpack")
+            throw new InvalidOperationException("整合包请使用 MinecraftModpackService.ImportFromCurseForgeAsync 导入。");
+        var file = await GetFileAsync(projectId, fileId, ct)
+            ?? throw new InvalidOperationException("没有找到 CurseForge 文件：" + fileId);
+        if (!visited.Add(projectId))
+            return new CurseForgeInstallResult(projectId, project?.Title ?? file.DisplayName, file.DisplayName, "", 0);
+        string filename = Path.GetFileName(file.FileName);
+        if (string.IsNullOrWhiteSpace(filename)) throw new InvalidOperationException("CurseForge 文件名无效。");
+        MinecraftContentKind kind = actualType switch
+        {
+            "resourcepack" => MinecraftContentKind.ResourcePacks,
+            "shader" => MinecraftContentKind.ShaderPacks,
+            _ => MinecraftContentKind.Mods,
+        };
+        string dir = MinecraftContentService.GetDirectory(gameDirectory, kind);
+        Directory.CreateDirectory(dir);
+        string target = Path.Combine(dir, filename);
+        await DownloadFileAsync(file, target, ct);
+        string gameVersion = file.GameVersions.FirstOrDefault(v => v.Length > 0 && char.IsDigit(v[0])) ?? "";
+        var loader = file.GameVersions.Select(LoaderKindFromName).FirstOrDefault(l => l != MinecraftLoaderKind.Vanilla);
+        int deps = 0;
+        foreach (var dep in file.Dependencies.Where(d => d.RelationType == 3 && !string.IsNullOrWhiteSpace(d.ProjectId)))
+        {
+            await InstallCoreAsync(gameDirectory, dep.ProjectId, null, gameVersion, loader, visited, depth + 1, ct);
+            deps++;
+        }
+        return new CurseForgeInstallResult(projectId, project?.Title ?? file.DisplayName, file.DisplayName, target, deps);
+    }
+
+    private static MinecraftLoaderKind LoaderKindFromName(string name) => name.ToLowerInvariant() switch
+    {
+        "fabric" => MinecraftLoaderKind.Fabric,
+        "quilt" => MinecraftLoaderKind.Quilt,
+        "forge" => MinecraftLoaderKind.Forge,
+        "neoforge" => MinecraftLoaderKind.NeoForge,
+        _ => MinecraftLoaderKind.Vanilla,
+    };
 
     private async Task<CurseForgeInstallResult> InstallCoreAsync(string gameDirectory, string projectId,
         string? projectType, string gameVersion, MinecraftLoaderKind loader, HashSet<string> visited,

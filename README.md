@@ -85,7 +85,9 @@ dist/lyra-ext-minecraft.zip
 
 资源发现右上方的来源下拉可以在 **Modrinth** 与 **CurseForge** 间切换。CurseForge 列表与版本查询通过公共镜像 `api.curse.tools`（无需 API Key）；设置环境变量 `CURSEFORGE_API_KEY` 或构造 `CurseForgeService(apiKey)` 时会改走官方 `api.curseforge.com`。整合包导入页新增「CurseForge 项目」模式，资源发现里的 CurseForge 整合包卡片也会自动跳到该模式。
 
-## 0.14.0 使用说明
+## 0.15.0 使用说明
+
+「下载资源」不再默认绑定当前实例的游戏版本和加载器：页面上有独立的「按游戏版本筛选」「按加载器筛选」两个可留空筛选项，默认全部版本。每个搜索结果卡片提供「查看详情」；详情页会一次性读取该项目的全部版本（Modrinth 全部版本 / CurseForge 全部分页），显示游戏版本、加载器、发布时间、大小、依赖和发布通道。详情页自带版本/加载器筛选；带版本筛选进入详情时会自动滚动到第一个匹配版本。每个非整合包版本都有「安装此版本」按钮，安装到当前选中的实例/共享目录；整合包详情仅展示版本，导入仍走「导入整合包」页或卡片「去导入」。
 
 「新建独立实例」页现在自包含创建参数：直接在同一页选择 Minecraft 版本、模组加载器、加载器版本（可查询具体版本）和实例名称，不再需要去首页借用「共享目录当前配置」或点「配置版本」。创建后自动启用版本隔离，并沿用全局启动设置（离线账号、内存、分辨率、Java、高级参数）。
 
@@ -196,6 +198,8 @@ dist/lyra-ext-minecraft.zip
 - `GetVersionsAsync(source, projectId, kind, gameVersion, loader, ct)`
 - `InstallAsync(source, gameDirectory, projectId, projectType, gameVersion, loader, ct)`
 - `source`：`ModSource.Modrinth` 或 `ModSource.CurseForge`
+- `GetAllVersionsAsync(source, projectId, kind, ct)`：不按游戏版本/加载器筛选，读取项目全部版本
+- `InstallVersionAsync(source, gameDirectory, projectId, projectType, versionId, ct)`：按版本 ID / CurseForge 文件 ID 安装指定版本，Modrinth 递归必需依赖
 
 ### `MinecraftModUpdateService`
 

@@ -14,7 +14,8 @@ public sealed record ModrinthDependency(string? ProjectId, string? VersionId, st
 public sealed record ModrinthVersion(
     string Id, string ProjectId, string Name, string VersionNumber, DateTimeOffset DatePublished,
     IReadOnlyList<string> Loaders, IReadOnlyList<string> GameVersions,
-    IReadOnlyList<ModrinthDependency> Dependencies, IReadOnlyList<ModrinthFile> Files);
+    IReadOnlyList<ModrinthDependency> Dependencies, IReadOnlyList<ModrinthFile> Files,
+    string VersionType = "");
 
 public sealed record ModrinthProject(string Id, string Slug, string Title, string ProjectType, string Description);
 
@@ -38,11 +39,9 @@ public sealed class ModrinthService
     public async Task<IReadOnlyList<ModrinthSearchHit>> SearchAsync(string query, string projectType,
         string gameVersion, MinecraftLoaderKind loader, int limit = 20, int offset = 0, CancellationToken ct = default)
     {
-        var facets = new List<string[]>
-        {
-            new[] { "project_type:" + projectType },
-            new[] { "versions:" + gameVersion },
-        };
+        var facets = new List<string[]> { new[] { "project_type:" + projectType } };
+        if (!string.IsNullOrWhiteSpace(gameVersion))
+            facets.Add(new[] { "versions:" + gameVersion });
         if (projectType is "mod" or "modpack" && loader != MinecraftLoaderKind.Vanilla)
             facets.Add(new[] { "categories:" + LoaderId(loader) });
         string facetsJson = JsonSerializer.Serialize(facets);
@@ -86,6 +85,25 @@ public sealed class ModrinthService
         foreach (var v in doc.RootElement.EnumerateArray())
             list.Add(ParseVersion(v));
         return list.OrderByDescending(x => x.DatePublished).ToList();
+    }
+
+    public async Task<IReadOnlyList<ModrinthVersion>> GetAllVersionsAsync(string projectId, CancellationToken ct = default)
+    {
+        using var doc = await GetJsonAsync("https://api.modrinth.com/v2/project/" +
+                                           Uri.EscapeDataString(projectId) + "/version", ct);
+        var list = new List<ModrinthVersion>();
+        if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            foreach (var v in doc.RootElement.EnumerateArray()) list.Add(ParseVersion(v));
+        return list.OrderByDescending(x => x.DatePublished).ToList();
+    }
+
+    public async Task<ModrinthVersion> GetVersionAsync(string versionId, CancellationToken ct = default)
+    {
+        using var doc = await GetJsonAsync("https://api.modrinth.com/v2/version/" +
+                                           Uri.EscapeDataString(versionId), ct);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            throw new InvalidOperationException("没有找到 Modrinth 版本：" + versionId);
+        return ParseVersion(doc.RootElement);
     }
 
     /// <summary>按本机文件的 SHA-512 查询指定版本/加载器下的最新版本；返回 哈希→最新版本。</summary>
@@ -160,7 +178,7 @@ public sealed class ModrinthService
         return new ModrinthVersion(
             GetString(v, "id"), GetString(v, "project_id"), GetString(v, "name"), GetString(v, "version_number"),
             v.TryGetProperty("date_published", out var dt) && dt.TryGetDateTimeOffset(out var date) ? date : default,
-            ReadStrings(v, "loaders"), ReadStrings(v, "game_versions"), deps, files);
+            ReadStrings(v, "loaders"), ReadStrings(v, "game_versions"), deps, files, GetString(v, "version_type"));
     }
 
     public async Task<ModrinthInstallResult> InstallAsync(string gameDirectory, string projectId, string projectType,
@@ -170,6 +188,69 @@ public sealed class ModrinthService
         var result = await InstallCoreAsync(gameDirectory, projectId, projectType, gameVersion, loader, visited, ct, 0);
         return result with { InstalledDependencies = Math.Max(0, visited.Count - 1) };
     }
+
+    /// <summary>安装指定 Modrinth 版本（不按当前实例版本/加载器筛选），并递归安装必需依赖。</summary>
+    public async Task<ModrinthInstallResult> InstallVersionAsync(string gameDirectory, string versionId,
+        string projectType, CancellationToken ct = default)
+    {
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = await InstallVersionCoreAsync(gameDirectory, versionId, projectType, visited, ct, 0);
+        return result with { InstalledDependencies = Math.Max(0, visited.Count - 1) };
+    }
+
+    private async Task<ModrinthInstallResult> InstallVersionCoreAsync(string gameDirectory, string versionId,
+        string? projectType, HashSet<string> visited, CancellationToken ct, int depth)
+    {
+        if (depth > 12) throw new InvalidOperationException("Modrinth 依赖层级过深，已停止。");
+        var version = await GetVersionAsync(versionId, ct);
+        var project = await GetProjectAsync(version.ProjectId, ct);
+        string actualType = project?.ProjectType ?? projectType ?? "mod";
+        if (actualType == "modpack")
+            throw new InvalidOperationException("整合包请使用 MinecraftModpackService 导入。");
+        if (!visited.Add(version.ProjectId))
+            return new ModrinthInstallResult(version.ProjectId, project?.Title ?? version.Name, version.VersionNumber, "", 0);
+        var file = version.Files.FirstOrDefault(f => f.Primary) ?? version.Files.FirstOrDefault();
+        if (file == null) throw new InvalidOperationException("该 Modrinth 版本没有可下载文件。");
+        MinecraftContentKind kind = actualType switch
+        {
+            "resourcepack" => MinecraftContentKind.ResourcePacks,
+            "shader" => MinecraftContentKind.ShaderPacks,
+            _ => MinecraftContentKind.Mods,
+        };
+        string dir = MinecraftContentService.GetDirectory(gameDirectory, kind);
+        Directory.CreateDirectory(dir);
+        string filename = Path.GetFileName(file.Filename);
+        if (string.IsNullOrWhiteSpace(filename)) throw new InvalidOperationException("下载文件名无效。");
+        string target = Path.Combine(dir, filename);
+        if (!File.Exists(target) || (!string.IsNullOrEmpty(file.Sha512) &&
+                                     !string.Equals(MinecraftContentService.HashFile(target), file.Sha512, StringComparison.OrdinalIgnoreCase)))
+            await DownloadFileAsync(file, target, ct);
+
+        int deps = 0;
+        foreach (var dep in version.Dependencies.Where(d => d.DependencyType == "required" &&
+                                                            (!string.IsNullOrWhiteSpace(d.VersionId) || !string.IsNullOrWhiteSpace(d.ProjectId))))
+        {
+            if (!string.IsNullOrWhiteSpace(dep.VersionId))
+                await InstallVersionCoreAsync(gameDirectory, dep.VersionId!, null, visited, ct, depth + 1);
+            else
+            {
+                string gameVersion = version.GameVersions.FirstOrDefault() ?? "";
+                var loader = LoaderKindFromId(version.Loaders.FirstOrDefault() ?? "");
+                await InstallCoreAsync(gameDirectory, dep.ProjectId!, null, gameVersion, loader, visited, ct, depth + 1);
+            }
+            deps++;
+        }
+        return new ModrinthInstallResult(version.ProjectId, project?.Title ?? version.Name, version.VersionNumber, target, deps);
+    }
+
+    private static MinecraftLoaderKind LoaderKindFromId(string loader) => loader.ToLowerInvariant() switch
+    {
+        "fabric" => MinecraftLoaderKind.Fabric,
+        "quilt" => MinecraftLoaderKind.Quilt,
+        "forge" => MinecraftLoaderKind.Forge,
+        "neoforge" => MinecraftLoaderKind.NeoForge,
+        _ => MinecraftLoaderKind.Vanilla,
+    };
 
     private async Task<ModrinthInstallResult> InstallCoreAsync(string gameDirectory, string projectId, string? projectType,
         string gameVersion, MinecraftLoaderKind loader, HashSet<string> visited, CancellationToken ct, int depth)
