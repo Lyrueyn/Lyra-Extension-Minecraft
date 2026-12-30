@@ -79,15 +79,15 @@ dist/lyra-ext-minecraft.zip
 - 启动已有实例时保留原加载器和创建时间，不再把实例元数据覆盖成 Vanilla
 - CurseForge 资源源：模组、资源包、光影包、整合包搜索与安装
 - CurseForge 整合包导入：读取 manifest.json、按 projectID/fileID 下载文件、解压 overrides
-- 模组更新检查：本地内容页「检查更新」，按 SHA-512 / CurseForge 指纹识别模组并逐个更新（含必需依赖）
+- 内容更新检查：本地内容页「检查更新」支持模组、资源包、光影包，按 SHA-512 / CurseForge 指纹识别并逐个更新（模组含必需依赖）
 
 ## 0.8.0 使用说明
 
 资源发现右上方的来源下拉可以在 **Modrinth** 与 **CurseForge** 间切换。CurseForge 列表与版本查询通过公共镜像 `api.curse.tools`（无需 API Key）；设置环境变量 `CURSEFORGE_API_KEY` 或构造 `CurseForgeService(apiKey)` 时会改走官方 `api.curseforge.com`。整合包导入页新增「CurseForge 项目」模式，资源发现里的 CurseForge 整合包卡片也会自动跳到该模式。
 
-## 0.10.0 使用说明
+## 0.11.0 使用说明
 
-本地内容页（模组类别）新增「检查更新」按钮：先选择当前游戏版本和加载器，插件会计算已启用 .jar 的 SHA-512 并调用 Modrinth 更新接口；Modrinth 未命中的文件再计算 CurseForge Murmur2 指纹并调用指纹接口。列出可更新项后点击「更新」下载新版本并清理旧 jar。该功能只更新模组，不更新资源包和光影包。CurseForge 更新项使用项目数字 ID 重新选择当前游戏版本/加载器的最新文件，并递归安装必需依赖。
+本地内容页（模组 / 资源包 / 光影包）的「检查更新」按钮：先选择当前游戏版本（模组还需选择加载器），插件会计算已启用文件的 SHA-512 并调用 Modrinth 更新接口；Modrinth 未命中的文件再计算 CurseForge Murmur2 指纹并调用指纹接口。列出可更新项后点击「更新」下载新版本并清理旧文件。模组会递归安装必需依赖；资源包/光影包会按各自类型目录替换。CurseForge 更新项使用项目数字 ID 重新选择当前游戏版本的最新文件。
 
 ## 0.7.0 使用说明
 
@@ -177,11 +177,12 @@ dist/lyra-ext-minecraft.zip
 
 ### `MinecraftModUpdateService`
 
-- `CheckUpdatesAsync(gameDirectory, gameVersion, loader, ct)` → `ModUpdateCheckResult`
+- `CheckUpdatesAsync(gameDirectory, gameVersion, loader, ct)` → `ModUpdateCheckResult`（模组）
+- `CheckUpdatesAsync(gameDirectory, kind, gameVersion, loader, ct)` → `ModUpdateCheckResult`（`Mods` / `ResourcePacks` / `ShaderPacks`）
   - `CheckedFiles` / `MatchedFiles` / `UpToDateFiles`
   - `Updates`：`ModUpdateInfo(ProjectId, Title, CurrentVersion, LatestVersion, VersionId, LocalPath, NewFileName, DownloadUrl, Size, Sha512)`
   - `UnmatchedFiles`：Modrinth 与 CurseForge 都未命中或没有可用文件的本地模组
-- `ApplyUpdateAsync(gameDirectory, update, gameVersion, loader, ct)`：安装最新兼容版本及其必需依赖，并在文件名变化时删除旧 jar
+- `ApplyUpdateAsync(gameDirectory, update, gameVersion, loader, ct)` / `ApplyUpdateAsync(..., kind, ct)`：安装最新兼容版本及其必需依赖，并在文件名变化时删除旧文件
 - Modrinth 走 SHA-512 哈希更新；CurseForge 走 Murmur2 指纹匹配（去 TAB/LF/CR/空格，seed=1）
 
 ### `MinecraftModpackService`

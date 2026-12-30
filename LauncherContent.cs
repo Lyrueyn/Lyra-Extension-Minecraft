@@ -150,7 +150,7 @@ internal sealed partial class MinecraftLauncherView
             if (!string.Equals(_contentRoot, root, StringComparison.OrdinalIgnoreCase)) page = 0;
             _contentRoot = root;
             var kind = (MinecraftContentKind)_contentType.SelectedIndex;
-            _contentCheckUpdates.Visibility = kind == MinecraftContentKind.Mods ? Visibility.Visible : Visibility.Collapsed;
+            _contentCheckUpdates.Visibility = Visibility.Visible;
             _contentPath.Text = MinecraftContentService.GetDirectory(root, kind);
             ToolTipService.SetToolTip(_contentPath, _contentPath.Text);
             var items = await Task.Run(() => MinecraftContentService.List(root, kind));
@@ -200,50 +200,58 @@ internal sealed partial class MinecraftLauncherView
         if (Busy) return;
         string root = TargetDirectory(), version = GameVersion;
         var loader = LoaderKind;
+        var kind = (MinecraftContentKind)_contentType.SelectedIndex;
+        string kindName = _contentType.SelectedItem?.ToString() ?? "内容";
         int revision = _contentRevision;
         if (string.IsNullOrWhiteSpace(root)) { Note("请先选择游戏目录。", true); return; }
-        if (string.IsNullOrWhiteSpace(version) || loader == MinecraftLoaderKind.Vanilla)
+        if (string.IsNullOrWhiteSpace(version))
         {
-            Note("请先在启动页选择游戏版本和模组加载器，再检查更新。", true);
+            Note("请先在启动页选择游戏版本，再检查更新。", true);
             return;
         }
-        await Work("正在检查模组更新…", async ct =>
+        if (kind == MinecraftContentKind.Mods && loader == MinecraftLoaderKind.Vanilla)
         {
-            var r = await Task.Run(() => _modUpdateService.CheckUpdatesAsync(root, version, loader, ct), ct);
+            Note("请先在启动页选择模组加载器，再检查更新。", true);
+            return;
+        }
+        await Work($"正在检查{kindName}更新…", async ct =>
+        {
+            var r = await Task.Run(() => _modUpdateService.CheckUpdatesAsync(root, kind, version, loader, ct), ct);
             if (_disposed || revision != _contentRevision ||
                 !string.Equals(root, TargetDirectory(), StringComparison.OrdinalIgnoreCase) ||
-                version != GameVersion || loader != LoaderKind) return;
+                version != GameVersion || loader != LoaderKind ||
+                (int)kind != _contentType.SelectedIndex) return;
             if (r.Updates.Count == 0)
             {
-                string hint = r.CheckedFiles == 0 ? "当前目录没有已启用的 .jar 模组。"
-                    : r.MatchedFiles == 0 ? "这些模组未在 Modrinth 或 CurseForge 找到匹配版本。"
-                    : $"已检查 {r.CheckedFiles} 个模组，均为最新兼容版本。";
+                string hint = r.CheckedFiles == 0 ? $"当前目录没有已启用的{kindName}文件。"
+                    : r.MatchedFiles == 0 ? $"这些{kindName}未在 Modrinth 或 CurseForge 找到匹配版本。"
+                    : $"已检查 {r.CheckedFiles} 个{kindName}，均为最新兼容版本。";
                 Note(hint);
                 return;
             }
             var panel = Stack(8);
-            panel.Children.Add(SectionText($"发现 {r.Updates.Count} 个可更新模组",
+            panel.Children.Add(SectionText($"发现 {r.Updates.Count} 个可更新{kindName}",
                 $"已检查 {r.CheckedFiles} 个 · 匹配 {r.MatchedFiles} 个 · 已是最新 {r.UpToDateFiles} 个"));
             foreach (var found in r.Updates)
             {
                 var update = found;
                 var row = Pair(Stack(3, Txt(update.Title, 15, Ink, true),
                     ContentLine($"当前 {update.CurrentVersion}  →  最新 {update.LatestVersion}", 2, 12, ContentBlue)),
-                    Btn("更新", () => ApplyModUpdate(update, root, version, loader), true));
+                    Btn("更新", () => ApplyModUpdate(update, root, version, loader, kind), true));
                 panel.Children.Add(row);
             }
             _contentRows.Children.Insert(0, Panel(panel, 16));
-            Note($"发现 {r.Updates.Count} 个可更新模组");
+            Note($"发现 {r.Updates.Count} 个可更新{kindName}");
         });
     }
 
     private async void ApplyModUpdate(ModUpdateInfo update, string root, string version,
-        MinecraftLoaderKind loader)
+        MinecraftLoaderKind loader, MinecraftContentKind kind)
     {
         if (Busy) return;
         await Work($"正在更新 {update.Title}…", async ct =>
         {
-            var result = await Task.Run(() => _modUpdateService.ApplyUpdateAsync(root, update, version, loader, ct), ct);
+            var result = await Task.Run(() => _modUpdateService.ApplyUpdateAsync(root, update, version, loader, kind, ct), ct);
             ct.ThrowIfCancellationRequested();
             Note($"已更新 {result.Title} → {result.LatestVersion}（依赖 {result.InstalledDependencies} 项）");
         });

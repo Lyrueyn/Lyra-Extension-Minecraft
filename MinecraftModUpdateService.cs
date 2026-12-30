@@ -26,9 +26,14 @@ public sealed class MinecraftModUpdateService
 
     public async Task<ModUpdateCheckResult> CheckUpdatesAsync(string gameDirectory, string gameVersion,
         MinecraftLoaderKind loader, CancellationToken ct = default)
+        => await CheckUpdatesAsync(gameDirectory, MinecraftContentKind.Mods, gameVersion, loader, ct);
+
+    public async Task<ModUpdateCheckResult> CheckUpdatesAsync(string gameDirectory, MinecraftContentKind kind,
+        string gameVersion, MinecraftLoaderKind loader, CancellationToken ct = default)
     {
-        var mods = MinecraftContentService.List(gameDirectory, MinecraftContentKind.Mods)
-            .Where(m => m.Enabled && !m.IsDirectory && m.Name.EndsWith(".jar", StringComparison.OrdinalIgnoreCase))
+        var mods = MinecraftContentService.List(gameDirectory, kind)
+            .Where(m => m.Enabled && !m.IsDirectory &&
+                        (kind != MinecraftContentKind.Mods || m.Name.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)))
             .ToList();
         var hashes = new Dictionary<string, MinecraftContentItem>(StringComparer.OrdinalIgnoreCase);
         foreach (var mod in mods)
@@ -40,7 +45,8 @@ public sealed class MinecraftModUpdateService
             }
             catch { }
         }
-        var latest = await _modrinth.CheckUpdatesAsync(hashes.Keys.ToList(), gameVersion, loader, ct);
+        var latest = await _modrinth.CheckUpdatesAsync(hashes.Keys.ToList(), gameVersion,
+            kind == MinecraftContentKind.Mods ? loader : MinecraftLoaderKind.Vanilla, ct);
         var updates = new List<ModUpdateInfo>();
         var unmatched = new List<string>();
         var matchedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -65,7 +71,7 @@ public sealed class MinecraftModUpdateService
                 continue;
             }
             var project = await _modrinth.GetProjectAsync(version.ProjectId, ct);
-            var meta = MinecraftContentMetadataService.Describe(gameDirectory, MinecraftContentKind.Mods, mod.Name);
+            var meta = MinecraftContentMetadataService.Describe(gameDirectory, kind, mod.Name);
             string current = meta?.Version ?? mod.Name;
             updates.Add(new ModUpdateInfo(version.ProjectId, project?.Title ?? version.Name,
                 current, string.IsNullOrWhiteSpace(version.VersionNumber) ? version.Name : version.VersionNumber,
@@ -93,7 +99,9 @@ public sealed class MinecraftModUpdateService
                 {
                     if (!fpToMod.TryGetValue(fp, out var mod) || matchedPaths.Contains(mod.FullPath)) continue;
                     matchedPaths.Add(mod.FullPath);
-                    var cfFiles = await _curseForge.GetFilesAsync(match.ProjectId, gameVersion, loader, ct, filterLoader: true);
+                    var cfFiles = await _curseForge.GetFilesAsync(match.ProjectId, gameVersion,
+                        kind == MinecraftContentKind.Mods ? loader : MinecraftLoaderKind.Vanilla, ct,
+                        filterLoader: kind == MinecraftContentKind.Mods);
                     var cfLatest = cfFiles.FirstOrDefault(f => f.ReleaseType == 1) ?? cfFiles.FirstOrDefault();
                     if (cfLatest == null)
                     {
@@ -125,6 +133,10 @@ public sealed class MinecraftModUpdateService
 
     public async Task<ModUpdateApplyResult> ApplyUpdateAsync(string gameDirectory, ModUpdateInfo update,
         string gameVersion, MinecraftLoaderKind loader, CancellationToken ct = default)
+        => await ApplyUpdateAsync(gameDirectory, update, gameVersion, loader, MinecraftContentKind.Mods, ct);
+
+    public async Task<ModUpdateApplyResult> ApplyUpdateAsync(string gameDirectory, ModUpdateInfo update,
+        string gameVersion, MinecraftLoaderKind loader, MinecraftContentKind kind, CancellationToken ct = default)
     {
         if (!File.Exists(update.LocalPath))
             throw new FileNotFoundException("要更新的模组文件不存在", update.LocalPath);
@@ -132,12 +144,14 @@ public sealed class MinecraftModUpdateService
         int dependencies;
         if (string.Equals(update.Source, "CurseForge", StringComparison.OrdinalIgnoreCase))
         {
-            var cf = await _curseForge.InstallAsync(gameDirectory, update.ProjectId, "mod", gameVersion, loader, ct);
+            string type = kind switch { MinecraftContentKind.ResourcePacks => "resourcepack", MinecraftContentKind.ShaderPacks => "shader", _ => "mod" };
+            var cf = await _curseForge.InstallAsync(gameDirectory, update.ProjectId, type, gameVersion, loader, ct);
             targetPath = cf.TargetPath; title = cf.Title; latestVersion = cf.VersionNumber; dependencies = cf.InstalledDependencies;
         }
         else
         {
-            var result = await _modrinth.InstallAsync(gameDirectory, update.ProjectId, "mod", gameVersion, loader, ct);
+            string type = kind switch { MinecraftContentKind.ResourcePacks => "resourcepack", MinecraftContentKind.ShaderPacks => "shader", _ => "mod" };
+            var result = await _modrinth.InstallAsync(gameDirectory, update.ProjectId, type, gameVersion, loader, ct);
             targetPath = result.TargetPath; title = result.Title; latestVersion = result.VersionNumber; dependencies = result.InstalledDependencies;
         }
         if (!string.Equals(Path.GetFullPath(targetPath), Path.GetFullPath(update.LocalPath),
