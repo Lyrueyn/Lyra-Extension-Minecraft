@@ -20,9 +20,9 @@ internal sealed partial class MinecraftLauncherView
     private Border BuildShortcuts()
     {
         var rows = Stack(12, SectionLabel("快捷操作", "\uE945"),
-            Shortcut("新建独立实例", "隔离存档、模组和配置", "11876F", PageId.Instances),
-            Shortcut("导入整合包", "本地文件、链接或项目", "7956B9", PageId.Packs),
-            Shortcut("发现资源", "从 Modrinth 获取内容", Sky, PageId.Discover));
+            Shortcut("开启版本隔离", "新建独立实例，存档/模组/配置分开", "11876F", PageId.Instances),
+            Shortcut("导入整合包", "自动创建独立实例", "7956B9", PageId.Packs),
+            Shortcut("下载资源", "从 Modrinth / CurseForge 获取内容", Sky, PageId.Discover));
         rows.Background = Brush("00000000"); // receive moves through the gaps
         rows.AddHandler(PointerMovedEvent, new PointerEventHandler(TrackShortcut), true);
         rows.AddHandler(PointerPressedEvent, new PointerEventHandler(TrackShortcut), true);

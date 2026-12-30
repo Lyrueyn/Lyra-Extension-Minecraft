@@ -94,7 +94,7 @@ internal sealed partial class MinecraftLauncherView
 
     private FrameworkElement BuildContentPage()
     {
-        _contentType = Id(Choice("模组", "资源包", "光影包"), "ContentKind", "本地内容类型");
+        _contentType = Id(Choice("模组", "资源包", "光影包"), "ContentKind", "已安装内容类型");
         _contentType.Width = 112;
         _contentTarget = Id(ContentLine("", 1, 18, Ink, true), "ContentTarget");
         _contentPath = Id(ContentLine("", 2, 13), "ContentPath");
@@ -141,7 +141,7 @@ internal sealed partial class MinecraftLauncherView
         _contentRows.Children.Clear();
         _contentTarget.Text = ActiveName;
         ToolTipService.SetToolTip(_contentTarget, ActiveName);
-        _contentCount.Text = "正在读取本地内容…";
+        _contentCount.Text = "正在读取已安装内容…";
         _contentPath.Text = "";
         try
         {
@@ -173,7 +173,7 @@ internal sealed partial class MinecraftLauncherView
             {
                 string label = $"{_contentType.SelectedItem}";
                 string format = kind == MinecraftContentKind.Mods ? ".jar 文件" : ".zip 文件或文件夹";
-                var discover = Id(Btn($"发现{label}", () =>
+                var discover = Id(Btn($"去下载{label}", () =>
                 {
                     if (Busy || revision != _contentRevision) return;
                     _discoverType.SelectedIndex = (int)kind;
@@ -191,7 +191,7 @@ internal sealed partial class MinecraftLauncherView
         {
             if (revision != _contentRevision) return;
             _contentCount.Text = "读取失败，请刷新重试";
-            Note("无法读取本地内容：" + ex.Message, true);
+            Note("无法读取已安装内容：" + ex.Message, true);
         }
     }
 
@@ -377,7 +377,7 @@ internal sealed partial class MinecraftLauncherView
         };
         var popular = Id(Btn("浏览热门", () => DiscoverTerm(""), false, "\uE734"), "DiscoverPopular");
         var search = Id(Btn("搜索", () => DiscoverSearch(0), true, "\uE721"), "DiscoverSearch");
-        var source = WithArt("Discover", Stack(3, Row(8, Txt("资源发现", 20, Ink, true), _discoverSource), _discoverContext), 52);
+        var source = WithArt("Discover", Stack(3, Row(8, Txt("下载资源", 20, Ink, true), _discoverSource), _discoverContext), 52);
         ResetDiscovery();
         return Stack(12,
             Panel(Stack(15, Pair(source, popular), Pair(_discoverQuery, Row(8, _discoverType, search))), 18),

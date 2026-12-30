@@ -27,7 +27,7 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
     private readonly ConcurrentQueue<string> _lines = new();
     private readonly DispatcherQueueTimer _flush;
     private readonly TextBox _console = new() { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 340, FontFamily = new FontFamily("Consolas"), FontSize = 13, Foreground = Brush(Ink), Background = Brush("91F6FCFF"), Padding = new Thickness(16), PlaceholderText = "安装和游戏运行时的输出会显示在这里。" };
-    private readonly TextBlock _status = Txt("准备就绪", 13, Ink), _detail = Txt("", 12, Muted), _heading = Txt("", 24, Ink, true), _badge = Txt("", 13, Sky), _user = Txt("", 14, Ink, true), _identity = Txt("", 12, Muted), _indicator = Txt("●", 11, Mint);
+    private readonly TextBlock _status = Txt("准备就绪", 13, Ink), _detail = Txt("", 12, Muted), _heading = Txt("", 24, Ink, true), _headingDetail = Txt("", 12, Muted), _badge = Txt("", 13, Sky), _user = Txt("", 14, Ink, true), _identity = Txt("", 12, Muted), _indicator = Txt("●", 11, Mint);
     private readonly ProgressBar _bar = new() { Minimum = 0, Maximum = 100, Foreground = Brush(Sky), Visibility = Visibility.Collapsed };
     private readonly ScrollViewer _scroll = new() { HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalContentAlignment = HorizontalAlignment.Left, VerticalContentAlignment = VerticalAlignment.Top, ZoomMode = ZoomMode.Disabled };
     private readonly Grid _pages = new() { HorizontalAlignment = HorizontalAlignment.Left };
@@ -39,7 +39,17 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
     private enum PageId { Home, Instances, Discover, Content, Packs, Settings, Logs }
     private PageId _page;
     private static readonly (string title, string glyph)[] Sections =
-    [ ("启动游戏", "\uE768"), ("实例管理", "\uE8B7"), ("资源发现", "\uE721"), ("本地内容", "\uE8F1"), ("导入整合包", "\uE896"), ("启动设置", "\uE713"), ("运行日志", "\uE9D5") ];
+    [ ("启动游戏", "\uE768"), ("实例与版本隔离", "\uE8B7"), ("下载资源", "\uE721"), ("已安装内容", "\uE8F1"), ("导入整合包", "\uE896"), ("启动设置", "\uE713"), ("运行日志", "\uE9D5") ];
+    private static readonly string[] PageDescriptions =
+    [
+        "选择当前实例、游戏版本与加载器，然后启动游戏或仅安装。",
+        "独立实例就是版本隔离：存档、模组、资源包和配置互不影响，游戏资源与 Java 共享。",
+        "从 Modrinth 或 CurseForge 搜索并下载模组、资源包、光影包与整合包。",
+        "管理当前实例已安装的模组、资源包和光影包：启用/禁用、删除、查看详情、检查更新。",
+        "把 .mrpack 文件、下载链接或 Modrinth / CurseForge 项目安装为新的独立实例。",
+        "保存账号、内存、分辨率、Java 路径与高级启动参数，下次启动生效。",
+        "查看安装进度、启动参数、游戏输出与退出信息。",
+    ];
 
     public MinecraftLauncherView(NativeExtensionContext context)
     {
@@ -197,7 +207,7 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
             var page = (PageId)i; var (title, _) = Sections[i];
             if (i is 0 or 2 or 5)
             {
-                var caption = Txt(i == 0 ? "游戏" : i == 2 ? "资源" : "系统", 12, Muted, true);
+                var caption = Txt(i == 0 ? "启动与实例" : i == 2 ? "下载与管理" : "设置与诊断", 12, Muted, true);
                 caption.Margin = new(14, i == 0 ? 0 : 17, 0, 3); _wideOnly.Add(caption); menu.Children.Add(caption);
             }
             var nav = Id(Btn(title, () => Navigate(page)), "Nav" + page, title);
@@ -219,7 +229,8 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
         _targetButton = Id(Btn("切换实例", () => Navigate(PageId.Instances)), "ActiveInstance");
         _badge.MaxWidth = 185; _targetButton.Content = Row(8, Icon("\uE8B7"), One(_badge), Icon("\uE76C", 11));
         _heading.FontWeight = FontWeights.Bold;
-        _header = Pair(One(_heading), Row(10, MotionSwitch(), _targetButton, account));
+        _headingDetail.MaxLines = 1; _headingDetail.TextTrimming = TextTrimming.CharacterEllipsis;
+        _header = Pair(Stack(1, One(_heading), One(_headingDetail)), Row(10, MotionSwitch(), _targetButton, account));
         body.Children.Add(_header);
         FrameworkElement[] pages = [ BuildHome(), BuildInstances(), BuildDiscoverPage(), BuildContentPage(), BuildImport(), BuildSettings(), BuildLogs() ];
         foreach (var page in pages) _pages.Children.Add(new ContentControl { Content = page, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed, IsTabStop = false });
@@ -269,6 +280,7 @@ internal sealed partial class MinecraftLauncherView : UserControl, IDisposable
         var previous = _page;
         _page = page;
         _heading.Text = Sections[(int)page].title;
+        _headingDetail.Text = PageDescriptions[(int)page];
         for (int i = 0; i < _nav.Count; i++)
         {
             bool selected = i == (int)page;

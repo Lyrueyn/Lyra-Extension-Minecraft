@@ -11,6 +11,8 @@ internal sealed partial class MinecraftLauncherView
     private readonly TextBox _newName = Entry("例如：星河生存");
     private readonly TextBlock _heroInfo = Txt("", 13, "285274", true), _versionInfo = Txt("", 13, Muted), _profileHint = Txt("", 13, Muted);
     private readonly TextBlock _heroVersion = Txt("", 13, Sky, true), _heroLoader = Txt("", 13, "246D62", true);
+    private readonly TextBlock _isolationText = Txt("", 13, "246D62", true);
+    private Border _isolationPill = null!;
     private Border _heroInstance = null!;
     private readonly StackPanel _instanceList = Stack(10);
     private readonly Grid _hero = new() { CornerRadius = new(25), Background = Fade("EBFAFF", "B5E5FF"), BorderThickness = new(1.5), BorderBrush = Brush("EBFFFFFF") };
@@ -25,7 +27,7 @@ internal sealed partial class MinecraftLauncherView
     private MinecraftInstanceInfo? _active;
     private int _versionRequest;
     private string? _customBase;
-    private string ActiveName => _active?.Name ?? "共享目录";
+    private string ActiveName => _active?.Name ?? "共享目录（未隔离）";
     private string TargetDirectory() => _active?.Directory ?? _prefs.GameDirectory;
     private MinecraftLoaderKind LoaderKind => _active != null && Enum.TryParse<MinecraftLoaderKind>(_active.Loader, true, out var type) ? type : (MinecraftLoaderKind)Math.Max(0, _loaders.SelectedIndex);
     private string GameVersion => _customBase ?? _active?.Version ?? _prefs.Version;
@@ -51,7 +53,8 @@ internal sealed partial class MinecraftLauncherView
         _install.MinHeight = 51; _install.Background = Glass(); _install.CornerRadius = new(16);
         Lift(_install, 5);
         _heroInstance = Pill(_heroInfo, "285274", "\uE8B7");
-        var badges = Row(7, _heroInstance, Pill(_heroVersion, Sky, "\uE8F1"), Pill(_heroLoader, "246D62", "\uE74C"));
+        _isolationPill = Pill(_isolationText, "246D62", "\uE72E");
+        var badges = Row(7, _heroInstance, Pill(_heroVersion, Sky, "\uE8F1"), Pill(_heroLoader, "246D62", "\uE74C"), _isolationPill);
         var actions = Row(14, _launch, _install); actions.Margin = new(0, 10, 0, 0);
         var caption = _heroCaption = Stack(7, eyebrow, _heroTitle, badges, actions);
         caption.HorizontalAlignment = HorizontalAlignment.Left; caption.VerticalAlignment = VerticalAlignment.Center;
@@ -84,7 +87,7 @@ internal sealed partial class MinecraftLauncherView
         _loaderLine = Pair(Field("加载器版本", Id(_builds, "LoaderVersion")), Btn("查询版本", QueryLoader, false, "\uE721"));
         _versionPanel = Stack(12, Split(Field("游戏版本", Id(_versions, "GameVersion")), Field("模组加载器", Id(_loaders, "Loader"))), _loaderLine, _versionInfo);
         var config = Panel(Stack(15, Pair(SectionLabel("游戏配置", "\uE9E9"), _refresh),
-            Field("当前实例", Id(_targets, "Target")), _profileHint, _versionPanel));
+            Field("当前实例（版本隔离状态）", Id(_targets, "Target")), _profileHint, _versionPanel));
         var shortcuts = BuildShortcuts();
         _homeColumns = Split(config, shortcuts);
         _homeColumns.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -131,7 +134,7 @@ internal sealed partial class MinecraftLauncherView
                 .Select(p => Path.GetFileName(p)).Where(n => File.Exists(Path.Combine(local, n, n + ".json")))
                 .Select(v => new MinecraftVersionInfo(v, "local", default, true)).ToList() : [];
             PopulateVersions(installed);
-            _sync = true; _targets.Items.Clear(); _targets.Items.Add("共享目录");
+        _sync = true; _targets.Items.Clear(); _targets.Items.Add("共享目录（未隔离）");
             foreach (var item in _instances) _targets.Items.Add(item.Name);
             _sync = false;
             SelectTarget(_instances.FirstOrDefault(x => x.Name == selected));
@@ -139,7 +142,7 @@ internal sealed partial class MinecraftLauncherView
         catch (Exception ex)
         {
             _sync = true;
-            _instances = []; _targets.Items.Clear(); _targets.Items.Add("共享目录");
+            _instances = []; _targets.Items.Clear(); _targets.Items.Add("共享目录（未隔离）");
             PopulateVersions([]); SelectTarget(null);
             Note("读取本地游戏失败：" + ex.Message, true);
         }
@@ -212,13 +215,20 @@ internal sealed partial class MinecraftLauncherView
         _heroInfo.Text = ActiveName;
         _heroVersion.Text = GameVersion.Length == 0 ? "待选版本" : GameVersion;
         _heroLoader.Text = LoaderText(LoaderKind);
+        bool isolated = _active != null;
+        _isolationText.Text = isolated ? "版本隔离：已开启" : "版本隔离：未开启";
+        _isolationText.Foreground = Brush(isolated ? "246D62" : "6C7F95");
+        _isolationPill.Background = Brush(isolated ? "D9F6EC" : "F3F7FB");
+        _isolationPill.BorderBrush = Brush(isolated ? "8021A77B" : "667A8FA6");
         ToolTipService.SetToolTip(_heroInstance, ActiveName);
         ToolTipService.SetToolTip(_heroVersion, _active?.Version ?? _prefs.Version);
-        _profileHint.Text = _active == null ? "" : $"已绑定 {_active.Version}。如需更换版本，请切换至共享目录或新建实例。";
-        _profileHint.Visibility = _active == null ? Visibility.Collapsed : Visibility.Visible;
+        _profileHint.Text = _active == null
+            ? "版本隔离未开启：共享目录里的各版本共用 mods、saves、resourcepacks、shaderpacks 与 config。要继续隔离，请到「实例与版本隔离」新建独立实例。"
+            : $"版本隔离已开启：此实例固定使用 {_active.Version}，存档、模组、资源包、光影包与配置独立；assets、libraries、versions、Java 共享。";
+        _profileHint.Visibility = Visibility.Visible;
         _versionPanel.Visibility = _refresh.Visibility = _install.Visibility = _active == null ? Visibility.Visible : Visibility.Collapsed;
         _loaderLine.Visibility = _loaders.SelectedIndex > 0 ? Visibility.Visible : Visibility.Collapsed;
-        _creation.Text = $"新实例使用共享配置：{(_prefs.Version.Length == 0 ? "尚未选择版本" : _prefs.Version)}  ·  {LoaderText((MinecraftLoaderKind)_prefs.LoaderIndex)}";
+        _creation.Text = $"新实例将开启版本隔离；使用共享目录当前配置：{(_prefs.Version.Length == 0 ? "尚未选择版本" : _prefs.Version)}  ·  {LoaderText((MinecraftLoaderKind)_prefs.LoaderIndex)}";
         ResetDiscovery(); UpdateActions();
         if (_page == PageId.Content) RefreshContent();
     }
@@ -246,10 +256,10 @@ internal sealed partial class MinecraftLauncherView
     private FrameworkElement BuildInstances()
     {
         _creation = Txt("", 13, Muted);
-        return Stack(16, Panel(Stack(14, Pair(WithArt("Instances", SectionText("新建独立实例", "独立存档、模组与配置，共享游戏资源和运行环境。"), 58), Btn("配置版本", () => Activate(null))), _creation,
+        return Stack(16, Panel(Stack(14, Pair(WithArt("Instances", SectionText("新建独立实例（版本隔离）", "每个实例的存档、模组、资源包、光影包与配置互不影响；只有 assets、libraries、versions、Java 共享。"), 58), Btn("配置版本", () => Activate(null))), _creation,
             Pair(Id(_newName, "NewName", "实例名称"), Btn("创建并安装", () => Launch(false, _newName.Text.Trim()), true, "\uE710")),
             Pair(Txt("已有整合包？可以直接导入为新实例。", 13, Muted), Btn("导入整合包", () => Navigate(PageId.Packs), false, "\uE896")))),
-            Pair(Txt("我的实例", 18, Ink, true), Btn("重新扫描", () => { ReloadLocal(_prefs.Instance); _ = RefreshVersions(false); }, false, "\uE72C")), _instanceList);
+            Pair(Txt("我的实例（已开启版本隔离）", 18, Ink, true), Btn("重新扫描", () => { ReloadLocal(_prefs.Instance); _ = RefreshVersions(false); }, false, "\uE72C")), _instanceList);
     }
     private void Activate(MinecraftInstanceInfo? item)
     {
@@ -259,7 +269,8 @@ internal sealed partial class MinecraftLauncherView
     private void RenderInstances()
     {
         _instanceList.Children.Clear();
-        var shared = WithArt("Content", Stack(4, Txt("共享目录", 16, Sky, true), Txt(_prefs.GameDirectory, 12, Muted)));
+        var shared = WithArt("Content", Stack(4, Txt("共享目录（不启用版本隔离）", 16, Sky, true),
+            Txt("各版本共用 mods、saves、resourcepacks、shaderpacks 与 config", 12, Muted), Txt(_prefs.GameDirectory, 12, Muted)));
         _instanceList.Children.Add(Panel(Pair(shared, Btn(_active == null ? "当前使用" : "使用共享目录", () => Activate(null), _active == null)), 16));
         foreach (var instance in _instances)
         {
@@ -274,7 +285,7 @@ internal sealed partial class MinecraftLauncherView
                 ReloadLocal(_prefs.Instance); Persist(); _ = RefreshVersions(false); Note($"已删除实例：{instance.Name}");
             }));
             delete.Foreground = Brush(Danger);
-            var meta = $"{instance.Version}  ·  {LoaderText(instance.Loader)} {instance.LoaderVersion}";
+            var meta = $"版本隔离已开启  ·  {instance.Version}  ·  {LoaderText(instance.Loader)} {instance.LoaderVersion}".TrimEnd(' ', '·');
             var info = WithArt("Instances", Stack(4, Txt(instance.Name, 16, Ink, true), Txt(meta, 13, Muted)));
             ToolTipService.SetToolTip(info, instance.Directory);
             _instanceList.Children.Add(Panel(Pair(info, Row(8, select, delete)), 16));
